@@ -1,0 +1,150 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.NavigationPage progress_page {
+  title: "Repairing Bootloader";
+  tag: "progress";
+  can-pop: false;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-back-button: false;
+
+      title-widget: Adw.WindowTitle progress_window_title {
+        title: "Repairing Bootloader";
+        subtitle: "Please wait…";
+      };
+    }
+
+    content: Adw.Clamp {
+      maximum-size: 720;
+      margin-start: 20;
+      margin-end: 20;
+      margin-top: 20;
+      margin-bottom: 20;
+
+      child: Gtk.Box {
+        orientation: vertical;
+        spacing: 16;
+
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 12;
+          valign: center;
+
+          Gtk.Stack progress_icon_stack {
+            width-request: 32;
+            height-request: 32;
+
+            Gtk.StackPage {
+              name: "running";
+
+              child: Gtk.Spinner {
+                spinning: true;
+                width-request: 28;
+                height-request: 28;
+              };
+            }
+
+            Gtk.StackPage {
+              name: "success";
+
+              child: Gtk.Image {
+                icon-name: "emblem-ok-symbolic";
+                pixel-size: 28;
+
+                styles [
+                  "success",
+                ]
+              };
+            }
+
+            Gtk.StackPage {
+              name: "error";
+
+              child: Gtk.Image {
+                icon-name: "dialog-error-symbolic";
+                pixel-size: 28;
+
+                styles [
+                  "error",
+                ]
+              };
+            }
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 2;
+            hexpand: true;
+
+            Gtk.Label progress_title_label {
+              label: "Preparing…";
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "title-3",
+              ]
+            }
+
+            Gtk.Label progress_subtitle_label {
+              label: "Waiting for helper output";
+              xalign: 0;
+              wrap: true;
+
+              styles [
+                "dim-label",
+              ]
+            }
+          }
+        }
+
+        Gtk.ProgressBar progress_bar {
+          fraction: 0;
+        }
+
+        Gtk.Frame {
+          vexpand: true;
+
+          child: Gtk.ScrolledWindow log_scroll {
+            vexpand: true;
+            min-content-height: 260;
+
+            child: Gtk.TextView log_view {
+              editable: false;
+              cursor-visible: false;
+              monospace: true;
+              wrap-mode: word_char;
+              left-margin: 12;
+              right-margin: 12;
+              top-margin: 10;
+              bottom-margin: 10;
+            };
+          };
+        }
+      };
+    };
+
+    [bottom]
+    Gtk.ActionBar {
+      [start]
+      Gtk.Button progress_back_button {
+        label: "Back";
+        visible: false;
+      }
+
+      [end]
+      Gtk.Button progress_done_button {
+        label: "Done";
+        visible: false;
+
+        styles [
+          "suggested-action",
+          "pill",
+        ]
+      }
+    }
+  };
+}

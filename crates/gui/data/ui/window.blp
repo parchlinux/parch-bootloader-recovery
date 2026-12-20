@@ -1,0 +1,14 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ApplicationWindow window {
+  title: "Parch Bootloader Recovery";
+  default-width: 760;
+  default-height: 620;
+  width-request: 540;
+  height-request: 480;
+
+  content: Adw.ToastOverlay toast_overlay {
+    child: Adw.NavigationView nav_view {};
+  };
+}

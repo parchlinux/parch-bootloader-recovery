@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Parch Bootloader Recovery
+Comment=Detect Parch Linux installations and reinstall GRUB or rEFInd
+Exec=parch-bootloader-gui
+Icon=drive-harddisk-system
+Terminal=false
+Type=Application
+Categories=System;Settings;
+Keywords=bootloader;grub;refind;uefi;bios;recovery;parch;
+StartupNotify=true

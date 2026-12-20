@@ -1,60 +1,52 @@
-# parch-grub-fixer
+# parch-bootloader-recovery
 
-Detect Parch Linux installations on your disks and either repair the GRUB
-bootloader or run a full system upgrade — all from a live USB.
+A Rust rewrite of `parch-grub-fixer` structured as a Cargo workspace with a
+GTK4 + Libadwaita + Blueprint frontend and a separate privileged helper.
 
-## Features
+## Workspace Crates
 
-- Scans local partitions and identifies Parch Linux root filesystems
-  (ext4, btrfs with subvolumes, xfs, …) by reading `os-release`.
-- Lets you pick the target system from an interactive, colorized menu.
-- **Fix GRUB**: reinstalls GRUB (UEFI or BIOS) and regenerates `grub.cfg`.
-- **Full system upgrade**: runs `pacman -Syu` inside the system.
-- **Upgrade + Fix GRUB**: both operations in one go.
-- Mounts uninstalled partitions read-only and temporarily, transparently
-  bind-mounts `/dev`, `/proc`, `/sys` and copies `resolv.conf` for the chroot.
+- **`crates/core` (`parch-bootloader-core`)**: Firmware detection (`UEFI` /
+  `Legacy BIOS` + `efivars`), `lsblk -J` and `etc/fstab` parsing, Parch Linux
+  root discovery (including `btrfs` subvolumes), installed bootloader
+  detection, RAII `chroot` session management, and GRUB / rEFInd reinstallation.
+- **`crates/helper` (`parch-bootloader-helper`)**: Privileged CLI helper
+  invoked via `pkexec` with JSON-line events (`scan` and `repair`).
+- **`crates/gui` (`parch-bootloader-gui`)**: Unprivileged GTK4 + Libadwaita
+  desktop app whose UI is authored in Blueprint (`.blp`) and compiled into a
+  `GResource` by `build.rs`.
 
-## Usage
+## Bootloader Rules
 
-```sh
-sudo parch-grub-fixer
-```
-
-Run without installing:
-
-```sh
-PYTHONPATH=src sudo python3 -m parch_grub_fixer
-```
+- **UEFI**: Supports `GRUB` (`--bootloader-id=Parch`) and `rEFInd` — only if
+  already installed on the selected Parch Linux installation.
+- **Legacy BIOS**: Supports `GRUB` (`--target=i386-pc`) only — only if already
+  installed on the selected Parch Linux installation.
 
 ## Requirements
 
-- Root privileges (mounts, chroot, pacman)
-- Linux with `util-linux` (`lsblk`, `findmnt`, `mount`), `grub`, `pacman`
-- Python 3.9+ with `rich`
+- Rust toolchain (edition 2024)
+- `gtk4`, `libadwaita`, `blueprint-compiler`, `glib-compile-resources`
+- `util-linux` (`lsblk`, `findmnt`, `mount`, `umount`) and `polkit` (`pkexec`)
 
-## Install
-
-Build and install the package (as root):
+## Build & Test
 
 ```sh
-python -m pip install .
-parch-grub-fixer
+cargo build --workspace
+cargo test --workspace
 ```
 
-Or package it for your pacman mirror with the included `PKGBUILD`:
+Run the GUI (automatically locates the sibling `parch-bootloader-helper` binary):
 
 ```sh
-makepkg -f
-makepkg -i
+./target/debug/parch-bootloader-gui
 ```
 
-## How detection works
+## Packaging Notes
 
-For every partition the tool checks, if it is already mounted it reads
-`/etc/os-release` directly; otherwise it mounts the partition read-only to a
-temporary directory. A partition is considered a Parch installation when its
-`ID` is `parch`. btrfs root subvolumes (`@`, `/`, `ROOT`) are tried explicitly.
+For system installation:
 
-## License
-
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+- Install `parch-bootloader-gui` and `parch-bootloader-helper` to `/usr/bin/`.
+- Install `data/org.parchlinux.BootloaderRecovery.policy` to
+  `/usr/share/polkit-1/actions/`.
+- Install `data/org.parchlinux.BootloaderRecovery.desktop` to
+  `/usr/share/applications/`.

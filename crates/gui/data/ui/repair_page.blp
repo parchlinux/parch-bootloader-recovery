@@ -1,0 +1,107 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.NavigationPage repair_page {
+  title: "Configure Repair";
+  tag: "repair";
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      title-widget: Adw.WindowTitle {
+        title: "Configure Repair";
+        subtitle: "Choose a bootloader to reinstall";
+      };
+    }
+
+    content: Gtk.Box {
+      orientation: vertical;
+
+      Adw.Banner bootloader_warning_banner {
+        title: "No compatible bootloader is installed on this system.";
+        revealed: false;
+      }
+
+      Adw.PreferencesPage {
+        vexpand: true;
+
+        Adw.PreferencesGroup {
+          title: "Target Installation";
+
+          Adw.ActionRow target_os_row {
+            title: "Parch Linux";
+            subtitle: "";
+
+            [prefix]
+            Gtk.Image {
+              icon-name: "drive-harddisk-system-symbolic";
+            }
+          }
+
+          Adw.ActionRow target_firmware_row {
+            title: "Firmware Mode";
+            subtitle: "";
+
+            [prefix]
+            Gtk.Image {
+              icon-name: "computer-symbolic";
+            }
+          }
+        }
+
+        Adw.PreferencesGroup bootloaders_group {
+          title: "Bootloader";
+          description: "Only bootloaders compatible with the current firmware mode and installed on the selected system can be repaired.";
+        }
+
+        Adw.PreferencesGroup esp_group {
+          title: "EFI System Partition";
+          description: "Required for UEFI bootloader installation.";
+          visible: false;
+
+          Adw.ComboRow esp_partition_row {
+            title: "ESP Partition";
+            subtitle: "FAT32 EFI System Partition";
+          }
+
+          Adw.ComboRow esp_mountpoint_row {
+            title: "Mountpoint in Target System";
+            subtitle: "Where the ESP is mounted inside Parch Linux";
+
+            model: Gtk.StringList {
+              strings [
+                "/boot",
+                "/efi",
+                "/boot/efi",
+              ]
+            };
+          }
+        }
+
+        Adw.PreferencesGroup {
+          title: "Safety";
+
+          Adw.SwitchRow dry_run_switch {
+            title: "Dry run";
+            subtitle: "Preview commands without modifying disks or NVRAM";
+            active: false;
+          }
+        }
+      }
+    };
+
+    [bottom]
+    Gtk.ActionBar {
+      [end]
+      Gtk.Button repair_button {
+        label: "Reinstall Bootloader";
+        sensitive: false;
+
+        styles [
+          "suggested-action",
+          "pill",
+        ]
+      }
+    }
+  };
+}

@@ -1,0 +1,17 @@
+[package]
+name = "parch-bootloader-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Privileged helper binary for scanning disks and repairing Parch Linux bootloaders"
+
+[[bin]]
+name = "parch-bootloader-helper"
+path = "src/main.rs"
+
+[dependencies]
+parch-bootloader-core.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+nix.workspace = true

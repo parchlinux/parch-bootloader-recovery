@@ -1,0 +1,20 @@
+[package]
+name = "parch-bootloader-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "GTK4 + Libadwaita + Blueprint frontend for Parch Bootloader Recovery"
+
+[[bin]]
+name = "parch-bootloader-gui"
+path = "src/main.rs"
+
+[dependencies]
+parch-bootloader-core.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+glib-build-tools.workspace = true
