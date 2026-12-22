@@ -1,5 +1,8 @@
 /target
 target/
+/pkg
+/src
+*.pkg.tar.*
 **/*.rs.bk
 *.gresource
 .cache/

@@ -27,6 +27,7 @@ struct AppState {
     dynamic_install_rows: Vec<adw::ActionRow>,
     dynamic_bootloader_rows: Vec<adw::ActionRow>,
     esp_device_list: Vec<String>,
+    dry_run: bool,
     scanning: bool,
     repairing: bool,
 }
@@ -58,7 +59,6 @@ struct Widgets {
     esp_group: adw::PreferencesGroup,
     esp_partition_row: adw::ComboRow,
     esp_mountpoint_row: adw::ComboRow,
-    dry_run_switch: adw::SwitchRow,
     repair_button: gtk4::Button,
 
     // Progress page
@@ -152,9 +152,6 @@ fn load_widgets(app: &adw::Application) -> Widgets {
         esp_mountpoint_row: repair_builder
             .object("esp_mountpoint_row")
             .expect("esp_mountpoint_row missing"),
-        dry_run_switch: repair_builder
-            .object("dry_run_switch")
-            .expect("dry_run_switch missing"),
         repair_button: repair_builder
             .object("repair_button")
             .expect("repair_button missing"),
@@ -188,9 +185,20 @@ fn load_widgets(app: &adw::Application) -> Widgets {
     }
 }
 
-pub fn build_and_present(app: &adw::Application) {
+pub fn build_and_present(app: &adw::Application, dry_run: bool) {
     let w = load_widgets(app);
-    let state = Rc::new(RefCell::new(AppState::default()));
+    let state = Rc::new(RefCell::new(AppState {
+        dry_run,
+        ..AppState::default()
+    }));
+
+    if dry_run {
+        w.window
+            .set_title(Some("Parch Bootloader Recovery (Dry Run)"));
+        w.scan_page.set_title("Parch Bootloader Recovery (Dry Run)");
+        w.repair_page.set_title("Configure Repair (Dry Run)");
+        w.repair_button.set_label("Preview Bootloader Repair");
+    }
 
     // Wire scan / refresh triggers.
     {
@@ -491,7 +499,7 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
         w.repair_button.set_sensitive(true);
     } else {
         w.bootloader_warning_banner
-            .set_title("No compatible bootloader is installed on this Parch installation.");
+            .set_title("No compatible bootloader is installed on this GNU/Linux installation.");
         w.bootloader_warning_banner.set_revealed(true);
         w.repair_button.set_sensitive(false);
     }
@@ -587,7 +595,7 @@ fn build_repair_request(w: &Widgets, state: &Rc<RefCell<AppState>>) -> Option<Re
         bootloader,
         esp_device,
         esp_mountpoint,
-        dry_run: w.dry_run_switch.is_active(),
+        dry_run: st.dry_run,
     })
 }
 

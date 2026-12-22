@@ -25,7 +25,7 @@ pub enum RecoveryError {
         source: std::io::Error,
     },
 
-    #[error("No Parch Linux installations were found on this machine.")]
+    #[error("No Arch-based GNU/Linux installations were found on this machine.")]
     NoInstallationsFound,
 
     #[error("Could not determine the parent disk for partition `{0}`.")]

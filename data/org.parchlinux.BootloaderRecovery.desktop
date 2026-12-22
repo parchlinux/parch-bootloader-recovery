@@ -1,10 +1,11 @@
 [Desktop Entry]
 Name=Parch Bootloader Recovery
-Comment=Detect Parch Linux installations and reinstall GRUB or rEFInd
-Exec=parch-bootloader-gui
-Icon=drive-harddisk-system
+Comment=Detect Arch-based GNU/Linux installations and reinstall GRUB or rEFInd
+Exec=parch-bootloader-recovery
+Icon=org.parchlinux.BootloaderRecovery
 Terminal=false
 Type=Application
-Categories=System;Settings;
-Keywords=bootloader;grub;refind;uefi;bios;recovery;parch;
+Categories=System;
+Keywords=bootloader;grub;refind;uefi;bios;recovery;arch;parch;
 StartupNotify=true
+StartupWMClass=org.parchlinux.BootloaderRecovery

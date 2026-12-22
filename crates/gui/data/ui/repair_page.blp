@@ -29,7 +29,7 @@ Adw.NavigationPage repair_page {
           title: "Target Installation";
 
           Adw.ActionRow target_os_row {
-            title: "Parch Linux";
+            title: "GNU/Linux";
             subtitle: "";
 
             [prefix]
@@ -66,7 +66,7 @@ Adw.NavigationPage repair_page {
 
           Adw.ComboRow esp_mountpoint_row {
             title: "Mountpoint in Target System";
-            subtitle: "Where the ESP is mounted inside Parch Linux";
+            subtitle: "Where the ESP is mounted inside the target system";
 
             model: Gtk.StringList {
               strings [
@@ -75,16 +75,6 @@ Adw.NavigationPage repair_page {
                 "/boot/efi",
               ]
             };
-          }
-        }
-
-        Adw.PreferencesGroup {
-          title: "Safety";
-
-          Adw.SwitchRow dry_run_switch {
-            title: "Dry run";
-            subtitle: "Preview commands without modifying disks or NVRAM";
-            active: false;
           }
         }
       }

@@ -5,6 +5,7 @@ members = [
     "crates/helper",
     "crates/gui",
 ]
+default-members = ["crates/gui"]
 
 [workspace.package]
 version = "0.1.0"

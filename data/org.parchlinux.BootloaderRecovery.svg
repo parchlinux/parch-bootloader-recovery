@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded squircle base (no border) -->
+  <rect x="10" y="10" width="108" height="108" rx="26" fill="url(#bg)"/>
+
+  <!-- Centered recovery arc + boot chevron (solid Parch blue) -->
+  <g transform="translate(0, 1)">
+    <path
+      d="M 88.2 46 A 27 27 0 1 1 64 31"
+      fill="none"
+      stroke="#0080FF"
+      stroke-width="7.5"
+      stroke-linecap="round"
+    />
+    <path
+      d="M 56.5 22.5 L 66.5 31 L 56.5 39.5"
+      fill="none"
+      stroke="#0080FF"
+      stroke-width="7.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M 57 47 L 75 58 L 57 69 Z"
+      fill="#f8fafc"
+      stroke="#f8fafc"
+      stroke-width="3"
+      stroke-linejoin="round"
+    />
+  </g>
+
+  <!-- Minimalist disk slot + status LED -->
+  <rect x="38" y="96" width="52" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.28"/>
+  <circle cx="83.5" cy="98.5" r="2.2" fill="#0080FF"/>
+</svg>

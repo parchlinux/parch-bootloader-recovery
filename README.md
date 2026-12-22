@@ -6,9 +6,10 @@ GTK4 + Libadwaita + Blueprint frontend and a separate privileged helper.
 ## Workspace Crates
 
 - **`crates/core` (`parch-bootloader-core`)**: Firmware detection (`UEFI` /
-  `Legacy BIOS` + `efivars`), `lsblk -J` and `etc/fstab` parsing, Parch Linux
-  root discovery (including `btrfs` subvolumes), installed bootloader
-  detection, RAII `chroot` session management, and GRUB / rEFInd reinstallation.
+  `Legacy BIOS` + `efivars`), `lsblk -J` and `etc/fstab` parsing, Arch-based
+  GNU/Linux root discovery (including multi-mountpoint `btrfs` subvolumes),
+  installed bootloader detection, RAII `chroot` session management, and
+  GRUB / rEFInd reinstallation.
 - **`crates/helper` (`parch-bootloader-helper`)**: Privileged CLI helper
   invoked via `pkexec` with JSON-line events (`scan` and `repair`).
 - **`crates/gui` (`parch-bootloader-gui`)**: Unprivileged GTK4 + Libadwaita
@@ -35,18 +36,30 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-Run the GUI (automatically locates the sibling `parch-bootloader-helper` binary):
+Run the GUI (build the full workspace first so the sibling `parch-bootloader-helper` binary is available):
 
 ```sh
-./target/debug/parch-bootloader-gui
+cargo build --workspace
+cargo run
 ```
 
-## Packaging Notes
+Run in dry-run mode (preview commands without modifying disks or NVRAM):
 
-For system installation:
+```sh
+parch-bootloader-recovery --dry-run
+```
 
-- Install `parch-bootloader-gui` and `parch-bootloader-helper` to `/usr/bin/`.
-- Install `data/org.parchlinux.BootloaderRecovery.policy` to
-  `/usr/share/polkit-1/actions/`.
-- Install `data/org.parchlinux.BootloaderRecovery.desktop` to
-  `/usr/share/applications/`.
+## Install with `makepkg`
+
+```sh
+makepkg -si
+parch-bootloader-recovery
+```
+
+Installed paths:
+
+- `/usr/bin/parch-bootloader-gui` (and symlink `/usr/bin/parch-bootloader-recovery`)
+- `/usr/bin/parch-bootloader-helper`
+- `/usr/share/icons/hicolor/scalable/apps/org.parchlinux.BootloaderRecovery.svg`
+- `/usr/share/applications/org.parchlinux.BootloaderRecovery.desktop`
+- `/usr/share/polkit-1/actions/org.parchlinux.BootloaderRecovery.policy`

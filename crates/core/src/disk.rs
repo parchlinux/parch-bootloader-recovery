@@ -16,7 +16,7 @@ pub struct BlockPartition {
     pub fstype: String,
     pub parttype: Option<String>,
     pub pkname: Option<String>,
-    pub mountpoint: Option<String>,
+    pub mountpoints: Vec<String>,
     pub label: Option<String>,
     pub uuid: Option<String>,
     pub partuuid: Option<String>,
@@ -59,6 +59,7 @@ pub struct ParchInstallation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OsRelease {
     pub id: Option<String>,
+    pub id_like: Option<String>,
     pub pretty_name: Option<String>,
     pub name: Option<String>,
     pub version_id: Option<String>,
@@ -172,18 +173,33 @@ fn collect_partitions(node: &LsblkNode, out: &mut Vec<BlockPartition>) {
     if node.dev_type.as_deref() == Some("part")
         && let Some(path) = &node.path
     {
-        let mountpoint = node
+        let mut mountpoints: Vec<String> = node
             .mountpoints
             .as_ref()
-            .and_then(|list| list.iter().find_map(|mp| mp.clone()))
-            .or_else(|| node.mountpoint.clone());
+            .map(|list| {
+                list.iter()
+                    .filter_map(|mp| mp.clone())
+                    .filter(|mp| !mp.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if mountpoints.is_empty()
+            && let Some(mp) = &node.mountpoint
+            && !mp.is_empty()
+        {
+            mountpoints.push(mp.clone());
+        }
+
+        // Prefer "/" first so mounted btrfs root subvolumes are inspected before /var/log, /home, etc.
+        mountpoints.sort_by_key(|mp| (mp != "/", mp.clone()));
 
         out.push(BlockPartition {
             path: path.clone(),
             fstype: node.fstype.clone().unwrap_or_default().to_lowercase(),
             parttype: node.parttype.clone().map(|s| s.to_lowercase()),
             pkname: node.pkname.clone(),
-            mountpoint,
+            mountpoints,
             label: node.label.clone(),
             uuid: node.uuid.clone(),
             partuuid: node.partuuid.clone(),
@@ -242,24 +258,38 @@ pub fn get_parent_disk(runner: &CommandRunner, device: &str) -> Result<String> {
     Ok(format_disk_path(name))
 }
 
-pub fn get_mountpoint(runner: &CommandRunner, device: &str) -> Option<String> {
-    let out = runner
-        .run_capture("findmnt", &["-n", "-o", "TARGET", device])
-        .ok()?;
-    if out.success {
-        out.stdout
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(ToOwned::to_owned)
-    } else {
-        None
+pub fn get_mountpoints(runner: &CommandRunner, device: &str) -> Vec<String> {
+    let Ok(out) = runner.run_capture("findmnt", &["-n", "-o", "TARGET", device]) else {
+        return Vec::new();
+    };
+    if !out.success {
+        return Vec::new();
     }
+    let mut mps: Vec<String> = out
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    mps.sort_by_key(|mp| (mp != "/", mp.clone()));
+    mps
+}
+
+/// Return the mountpoint of `device` that looks like a GNU/Linux root filesystem
+/// (contains `os-release`), preferring `/` on multi-subvolume btrfs mounts.
+pub fn get_mountpoint(runner: &CommandRunner, device: &str) -> Option<String> {
+    let mps = get_mountpoints(runner, device);
+    mps.iter()
+        .find(|mp| read_os_release_from_root(Path::new(mp)).is_some())
+        .cloned()
+        .or_else(|| mps.into_iter().next())
 }
 
 pub fn parse_os_release(content: &str) -> OsRelease {
     let mut result = OsRelease {
         id: None,
+        id_like: None,
         pretty_name: None,
         name: None,
         version_id: None,
@@ -276,6 +306,7 @@ pub fn parse_os_release(content: &str) -> OsRelease {
         let cleaned = val.trim().trim_matches('"').trim_matches('\'').to_string();
         match key.trim() {
             "ID" => result.id = Some(cleaned.to_lowercase()),
+            "ID_LIKE" => result.id_like = Some(cleaned.to_lowercase()),
             "PRETTY_NAME" => result.pretty_name = Some(cleaned),
             "NAME" => result.name = Some(cleaned),
             "VERSION_ID" => result.version_id = Some(cleaned),
@@ -398,6 +429,24 @@ fn resolve_fstab_spec(spec: &str, partitions: &[BlockPartition]) -> Option<Strin
     None
 }
 
+pub fn is_arch_based_release(os: &OsRelease) -> bool {
+    if matches!(os.id.as_deref(), Some("arch") | Some("parch")) {
+        return true;
+    }
+    os.id_like
+        .as_deref()
+        .map(|like| like.split_whitespace().any(|tok| tok == "arch"))
+        .unwrap_or(false)
+}
+
+/// Return true when `root` looks like an Arch-based GNU/Linux installation
+/// (via `os-release` ID/ID_LIKE or presence of `pacman`).
+pub fn is_arch_based_root(root: &Path, os: &OsRelease) -> bool {
+    is_arch_based_release(os)
+        || root.join("etc/pacman.conf").is_file()
+        || root.join("usr/bin/pacman").is_file()
+}
+
 fn inspect_mounted_root(
     root: &Path,
     partition: &BlockPartition,
@@ -407,14 +456,15 @@ fn inspect_mounted_root(
     firmware: FirmwareMode,
 ) -> Option<ParchInstallation> {
     let os = read_os_release_from_root(root)?;
-    if os.id.as_deref() != Some("parch") {
+    if !is_arch_based_root(root, &os) {
         return None;
     }
 
     let os_name = os
         .pretty_name
         .or(os.name)
-        .unwrap_or_else(|| "Parch Linux".to_string());
+        .or(os.id)
+        .unwrap_or_else(|| "GNU/Linux".to_string());
 
     let esp_hint = fs::read_to_string(root.join("etc/fstab"))
         .ok()
@@ -466,23 +516,38 @@ where
 
         on_progress(&format!("Scanning {} ({})...", partition.path, partition.fstype));
 
-        // 1. If already mounted, inspect directly without touching mounts.
-        if let Some(mp) = partition
-            .mountpoint
-            .clone()
-            .or_else(|| get_mountpoint(runner, &partition.path))
-        {
-            if let Some(install) = inspect_mounted_root(
-                Path::new(&mp),
-                partition,
-                None,
-                Some(mp.clone()),
-                &partitions,
-                firmware,
-            ) {
-                installations.push(install);
+        // 1. Check every active mountpoint for this partition (important for btrfs, where
+        //    /var/log, /home, /swap, and / can all share the same block device).
+        let active_mounts = if !partition.mountpoints.is_empty() {
+            partition.mountpoints.clone()
+        } else {
+            get_mountpoints(runner, &partition.path)
+        };
+
+        if !active_mounts.is_empty() {
+            let mut found = false;
+            for mp in &active_mounts {
+                if let Some(install) = inspect_mounted_root(
+                    Path::new(mp),
+                    partition,
+                    None,
+                    Some(mp.clone()),
+                    &partitions,
+                    firmware,
+                ) {
+                    installations.push(install);
+                    found = true;
+                    break;
+                }
             }
-            continue;
+            if found {
+                continue;
+            }
+            // For non-btrfs partitions that are already mounted without os-release, skip.
+            // For btrfs, continue below to probe subvolumes (e.g. only /home may be mounted).
+            if partition.fstype != "btrfs" {
+                continue;
+            }
         }
 
         // 2. Try default read-only mount (top-level for btrfs).
@@ -585,12 +650,77 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].path, "/dev/nvme0n1p1");
         assert_eq!(parts[1].fstype, "btrfs");
-        assert_eq!(parts[1].mountpoint.as_deref(), Some("/mnt/test"));
+        assert_eq!(parts[1].mountpoints, vec!["/mnt/test"]);
 
         let esps = find_esp_partitions(&parts);
         assert_eq!(esps.len(), 1);
         assert!(esps[0].is_gpt_esp);
         assert_eq!(esps[0].parent_disk.as_deref(), Some("/dev/nvme0n1"));
+    }
+
+    #[test]
+    fn sorts_btrfs_root_mountpoint_first() {
+        let sample = r#"{
+            "blockdevices": [
+                {
+                    "path": "/dev/nvme0n1p2",
+                    "fstype": "btrfs",
+                    "type": "part",
+                    "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4",
+                    "pkname": "nvme0n1",
+                    "mountpoints": ["/var/log", "/var/cache", "/home", "/swap", "/"],
+                    "label": "ParchLinux",
+                    "uuid": "7ca01fdf-95ab-4094-9339-6ba663b39e04",
+                    "partuuid": "6476f16b-8c4c-43eb-9994-02e05c8b20f5",
+                    "size": "475.9G"
+                }
+            ]
+        }"#;
+
+        let parts = parse_lsblk_json(sample).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].mountpoints[0], "/");
+    }
+
+    #[test]
+    fn detects_arch_based_releases_and_rejects_others() {
+        let parch = parse_os_release("NAME=\"Parch Linux\"\nID=parch\n");
+        assert!(is_arch_based_release(&parch));
+
+        let arch = parse_os_release("NAME=\"Arch Linux\"\nID=arch\n");
+        assert!(is_arch_based_release(&arch));
+
+        let endeavour = parse_os_release("NAME=\"EndeavourOS\"\nID=endeavouros\nID_LIKE=arch\n");
+        assert!(is_arch_based_release(&endeavour));
+
+        let multi = parse_os_release("NAME=\"Custom\"\nID=custom\nID_LIKE=\"arch linux\"\n");
+        assert!(is_arch_based_release(&multi));
+
+        let fedora = parse_os_release("PRETTY_NAME=\"Fedora Linux 42\"\nID=fedora\n");
+        assert!(!is_arch_based_release(&fedora));
+
+        let ubuntu = parse_os_release("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n");
+        assert!(!is_arch_based_release(&ubuntu));
+
+        let false_substr = parse_os_release("NAME=\"Other\"\nID=other\nID_LIKE=research\n");
+        assert!(!is_arch_based_release(&false_substr));
+    }
+
+    #[test]
+    fn detects_arch_derivative_by_pacman_conf() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("pbr-arch-pacman-{nanos}"));
+        fs::create_dir_all(dir.join("etc")).unwrap();
+        fs::write(dir.join("etc/pacman.conf"), "[options]\n").unwrap();
+
+        let custom = parse_os_release("NAME=\"My Arch Spin\"\nID=myspin\n");
+        assert!(!is_arch_based_release(&custom));
+        assert!(is_arch_based_root(&dir, &custom));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

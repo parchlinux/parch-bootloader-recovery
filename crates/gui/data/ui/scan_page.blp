@@ -37,7 +37,7 @@ Adw.NavigationPage scan_page {
 
           child: Adw.StatusPage {
             title: "Scanning Disks…";
-            description: "Inspecting local partitions for Parch Linux installations and firmware mode.";
+            description: "Inspecting local partitions for Arch-based GNU/Linux installations and firmware mode.";
 
             child: Gtk.Spinner {
               spinning: true;
@@ -53,8 +53,8 @@ Adw.NavigationPage scan_page {
 
           child: Adw.StatusPage empty_status {
             icon-name: "drive-harddisk-symbolic";
-            title: "No Parch Linux Installations Found";
-            description: "Make sure the disk containing Parch Linux is connected and try rescanning.";
+            title: "No GNU/Linux Installations Found";
+            description: "Make sure the disk containing an Arch-based GNU/Linux installation is connected and try rescanning.";
 
             child: Gtk.Button empty_retry_button {
               label: "Rescan Disks";
@@ -118,7 +118,7 @@ Adw.NavigationPage scan_page {
             }
 
             Adw.PreferencesGroup installations_group {
-              title: "Detected Parch Linux Installations";
+              title: "Detected GNU/Linux Installations";
               description: "Select the installation whose bootloader you want to repair.";
             }
           };
