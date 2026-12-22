@@ -1,7 +1,7 @@
 # Maintainer: Parch Linux Team
 pkgname=parch-bootloader-recovery
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Detect Arch-based GNU/Linux installations and reinstall GRUB or rEFInd"
 arch=('x86_64' 'aarch64')
 url="https://github.com/ParchLinux/parch-grub-fixer"

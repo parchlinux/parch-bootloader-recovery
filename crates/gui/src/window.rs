@@ -3,12 +3,13 @@ use std::rc::Rc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
+use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use parch_bootloader_core::bootloader::Bootloader;
-use parch_bootloader_core::config::ESP_MOUNTPOINTS;
+use parch_bootloader_core::config::{APP_ID, APP_NAME, ESP_MOUNTPOINTS};
 use parch_bootloader_core::disk::{EspPartition, ParchInstallation};
 use parch_bootloader_core::firmware::{FirmwareInfo, FirmwareMode};
 use parch_bootloader_core::protocol::{HelperEvent, LogLevel, RepairRequest, ScanReport};
@@ -16,6 +17,9 @@ use parch_bootloader_core::protocol::{HelperEvent, LogLevel, RepairRequest, Scan
 use crate::backend::{self, BackendMessage};
 
 const UI_PREFIX: &str = "/org/parchlinux/BootloaderRecovery/ui";
+const PARCH_WEBSITE_URL: &str = "https://parchlinux.com";
+const PARCH_FORUM_URL: &str = "https://forum.parchlinux.com";
+const ISSUE_URL: &str = "https://github.com/ParchLinux/parch-grub-fixer/issues";
 
 #[derive(Default)]
 struct AppState {
@@ -200,6 +204,8 @@ pub fn build_and_present(app: &adw::Application, dry_run: bool) {
         w.repair_button.set_label("Preview Bootloader Repair");
     }
 
+    register_window_actions(&w);
+
     // Wire scan / refresh triggers.
     {
         let w_cb = w.clone();
@@ -246,6 +252,39 @@ pub fn build_and_present(app: &adw::Application, dry_run: bool) {
 
     w.window.present();
     start_scan(&w, &state);
+}
+
+fn register_window_actions(w: &Widgets) {
+    let forum_action = gio::SimpleAction::new("forum", None);
+    {
+        let window = w.window.clone();
+        forum_action.connect_activate(move |_, _| {
+            let launcher = gtk4::UriLauncher::new(PARCH_FORUM_URL);
+            launcher.launch(Some(&window), gio::Cancellable::NONE, |_| {});
+        });
+    }
+    w.window.add_action(&forum_action);
+
+    let about_action = gio::SimpleAction::new("about", None);
+    {
+        let window = w.window.clone();
+        about_action.connect_activate(move |_, _| {
+            let about = adw::AboutDialog::builder()
+                .application_name(APP_NAME)
+                .application_icon(APP_ID)
+                .developer_name("تیم توسعه پارچ")
+                .version(env!("CARGO_PKG_VERSION"))
+                .comments("Detect Arch-based GNU/Linux installations and reinstall GRUB or rEFInd.")
+                .website(PARCH_WEBSITE_URL)
+                .support_url(PARCH_FORUM_URL)
+                .issue_url(ISSUE_URL)
+                .license_type(gtk4::License::Gpl30)
+                .build();
+            about.add_link("Parch Forum", PARCH_FORUM_URL);
+            about.present(Some(&window));
+        });
+    }
+    w.window.add_action(&about_action);
 }
 
 fn show_toast(w: &Widgets, message: &str) {

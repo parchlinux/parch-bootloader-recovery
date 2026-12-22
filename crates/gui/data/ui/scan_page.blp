@@ -1,6 +1,22 @@
 using Gtk 4.0;
 using Adw 1;
 
+menu primary_menu {
+  section {
+    item {
+      label: "Parch Forum";
+      action: "win.forum";
+    }
+  }
+
+  section {
+    item {
+      label: "About";
+      action: "win.about";
+    }
+  }
+}
+
 Adw.NavigationPage scan_page {
   title: "Parch Bootloader Recovery";
   tag: "scan";
@@ -12,6 +28,14 @@ Adw.NavigationPage scan_page {
         title: "Parch Bootloader Recovery";
         subtitle: "Detect and repair installed bootloaders";
       };
+
+      [end]
+      Gtk.MenuButton menu_button {
+        icon-name: "open-menu-symbolic";
+        tooltip-text: "Main Menu";
+        menu-model: primary_menu;
+        primary: true;
+      }
 
       [end]
       Gtk.Button refresh_button {
