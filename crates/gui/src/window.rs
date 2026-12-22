@@ -272,7 +272,7 @@ fn register_window_actions(w: &Widgets) {
             let about = adw::AboutDialog::builder()
                 .application_name(APP_NAME)
                 .application_icon(APP_ID)
-                .developer_name("تیم توسعه پارچ")
+                .developer_name("Parch Linux Team")
                 .version(env!("CARGO_PKG_VERSION"))
                 .comments("Detect Arch-based GNU/Linux installations and reinstall GRUB or rEFInd.")
                 .website(PARCH_WEBSITE_URL)
