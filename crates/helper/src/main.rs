@@ -45,6 +45,10 @@ enum Commands {
         #[arg(long)]
         bootloader: Bootloader,
 
+        /// Optional separate /boot partition device path.
+        #[arg(long)]
+        boot: Option<String>,
+
         /// EFI System Partition device path (required on UEFI if not already mounted).
         #[arg(long)]
         esp: Option<String>,
@@ -98,7 +102,7 @@ fn run_scan() -> Result<()> {
 
     emit_progress("Scanning disk partitions...", Some(0.35));
     let runner = CommandRunner::new(false);
-    let (installations, esp_partitions) = scan_system(&runner, firmware.mode, |msg| {
+    let (installations, esp_partitions, boot_partitions) = scan_system(&runner, firmware.mode, |msg| {
         emit_log(LogLevel::Info, msg.to_string());
     })?;
 
@@ -108,6 +112,7 @@ fn run_scan() -> Result<()> {
             firmware,
             installations,
             esp_partitions,
+            boot_partitions,
         },
     });
     Ok(())
@@ -148,6 +153,7 @@ fn run_repair(
     device: &str,
     subvolume: Option<&str>,
     bootloader: Bootloader,
+    boot_device: Option<&str>,
     esp_device: Option<&str>,
     esp_mountpoint: Option<&str>,
     dry_run: bool,
@@ -192,15 +198,28 @@ fn run_repair(
         |msg| emit_log(LogLevel::Info, msg),
     )?;
 
-    // Strictly ensure bootloader is installed on the target system before touching ESP/NVRAM.
+    // Strictly ensure bootloader is installed on the target system before mounting/installing.
     ensure_bootloader_usable(session.root(), device, bootloader, firmware.mode, dry_run)?;
 
-    emit_progress("Preparing chroot bind mounts...", Some(0.4));
-    session.prepare_binds(firmware.mode, |msg| emit_log(LogLevel::Info, msg))?;
+    // Mount order: root -> optional separate /boot -> ESP (UEFI) -> chroot bind-mounts.
+    if let Some(boot_dev) = boot_device
+        && !boot_dev.trim().is_empty()
+    {
+        emit_progress("Mounting separate /boot partition...", Some(0.35));
+        session.mount_boot(boot_dev.trim(), |msg| emit_log(LogLevel::Info, msg))?;
+    }
 
     let mounted_esp = if firmware.mode == FirmwareMode::Uefi {
-        emit_progress("Checking EFI System Partition...", Some(0.55));
-        if let Some(existing) = session.existing_esp_mountpoint() {
+        emit_progress("Checking EFI System Partition...", Some(0.5));
+        let requested_mp = match esp_mountpoint {
+            Some(mp) => Some(normalize_esp_mountpoint(mp)?),
+            None => None,
+        };
+
+        if let Some(existing) = session.existing_esp_mountpoint()
+            && requested_mp.is_none_or(|mp| mp == existing)
+            && boot_device.is_none_or(|_| existing != "/boot")
+        {
             emit_log(
                 LogLevel::Info,
                 format!("Using already-mounted ESP at {existing}"),
@@ -209,10 +228,17 @@ fn run_repair(
         } else {
             let esp_dev = resolve_esp_for_uefi(&runner, &parent_disk, esp_device)
                 .ok_or(RecoveryError::EspNotFound)?;
-            let target_mp = match esp_mountpoint {
-                Some(mp) => normalize_esp_mountpoint(mp)?,
+            let target_mp = match requested_mp {
+                Some(mp) => mp,
+                None if boot_device.is_some() => "/boot/efi",
                 None => "/boot",
             };
+            if boot_device.is_some() && target_mp == "/boot" {
+                return Err(RecoveryError::InvalidEspMountpoint(
+                    "/boot (conflicts with separate /boot partition — choose /boot/efi or /efi)"
+                        .to_string(),
+                ));
+            }
             let mounted = session.mount_esp(&esp_dev, target_mp, |msg| {
                 emit_log(LogLevel::Info, msg)
             })?;
@@ -221,6 +247,9 @@ fn run_repair(
     } else {
         None
     };
+
+    emit_progress("Preparing chroot bind mounts...", Some(0.65));
+    session.prepare_binds(firmware.mode, |msg| emit_log(LogLevel::Info, msg))?;
 
     emit_progress(
         format!("Reinstalling {}...", bootloader.display_name()),
@@ -265,6 +294,7 @@ fn main() -> ExitCode {
             device,
             subvolume,
             bootloader,
+            boot,
             esp,
             esp_mountpoint,
             dry_run,
@@ -272,6 +302,7 @@ fn main() -> ExitCode {
             &device,
             subvolume.as_deref(),
             bootloader,
+            boot.as_deref(),
             esp.as_deref(),
             esp_mountpoint.as_deref(),
             dry_run,

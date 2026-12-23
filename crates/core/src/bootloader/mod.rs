@@ -27,13 +27,6 @@ impl Bootloader {
         }
     }
 
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Grub => "Reinstall GRUB and regenerate grub.cfg",
-            Self::Refind => "Reinstall rEFInd UEFI boot manager",
-        }
-    }
-
     pub fn supports_firmware(self, mode: FirmwareMode) -> bool {
         match self {
             Self::Grub => true,
@@ -70,18 +63,15 @@ impl std::str::FromStr for Bootloader {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BootloaderInfo {
     pub kind: Bootloader,
-    pub display_name: String,
-    pub description: String,
     pub installed: bool,
     pub supported_by_firmware: bool,
     pub available: bool,
     pub reason: Option<String>,
 }
 
-/// Check if a binary exists inside the target root filesystem.
+/// Check if a binary exists inside an Arch-based target root's `/usr/bin`.
 pub fn target_has_binary(root: &Path, name: &str) -> bool {
-    const DIRS: &[&str] = &["usr/bin", "usr/sbin", "bin", "sbin"];
-    DIRS.iter().any(|dir| root.join(dir).join(name).exists())
+    root.join("usr/bin").join(name).exists()
 }
 
 /// Return whether the given bootloader is installed in the target root filesystem.
@@ -117,8 +107,6 @@ pub fn detect_bootloaders_in_root(root: &Path, firmware: FirmwareMode) -> Vec<Bo
 
             BootloaderInfo {
                 kind,
-                display_name: kind.display_name().to_string(),
-                description: kind.description().to_string(),
                 installed,
                 supported_by_firmware,
                 available,

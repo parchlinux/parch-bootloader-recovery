@@ -4,8 +4,20 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
+use parch_bootloader_core::bootloader::Bootloader;
 use parch_bootloader_core::config::{HELPER_BIN_NAME, HELPER_SYSTEM_PATH};
-use parch_bootloader_core::protocol::{HelperEvent, LogLevel, RepairRequest};
+use parch_bootloader_core::protocol::{HelperEvent, LogLevel};
+
+#[derive(Debug, Clone)]
+pub struct RepairRequest {
+    pub device: String,
+    pub subvolume: Option<String>,
+    pub bootloader: Bootloader,
+    pub boot_device: Option<String>,
+    pub esp_device: Option<String>,
+    pub esp_mountpoint: Option<String>,
+    pub dry_run: bool,
+}
 
 pub enum BackendMessage {
     Event(HelperEvent),
@@ -153,6 +165,11 @@ pub fn run_repair(req: &RepairRequest) -> Receiver<BackendMessage> {
     if let Some(subvol) = &req.subvolume {
         args.push("--subvolume".to_string());
         args.push(subvol.clone());
+    }
+
+    if let Some(boot) = &req.boot_device {
+        args.push("--boot".to_string());
+        args.push(boot.clone());
     }
 
     if let Some(esp) = &req.esp_device {

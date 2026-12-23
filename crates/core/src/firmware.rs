@@ -27,7 +27,6 @@ pub struct FirmwareInfo {
     pub mode: FirmwareMode,
     pub arch: String,
     pub grub_target: String,
-    pub efi_vars_available: bool,
     pub warning: Option<String>,
 }
 
@@ -78,7 +77,6 @@ pub fn detect_firmware_at(efi_sys: &Path, efi_vars: &Path, arch: &str) -> Firmwa
             mode: FirmwareMode::Uefi,
             arch: arch.to_string(),
             grub_target: grub_efi_target_for_arch(arch).to_string(),
-            efi_vars_available: efi_vars_available && efi_vars_non_empty,
             warning,
         }
     } else {
@@ -86,7 +84,6 @@ pub fn detect_firmware_at(efi_sys: &Path, efi_vars: &Path, arch: &str) -> Firmwa
             mode: FirmwareMode::Bios,
             arch: arch.to_string(),
             grub_target: "i386-pc".to_string(),
-            efi_vars_available: false,
             warning: None,
         }
     }
@@ -113,7 +110,6 @@ mod tests {
         let info = detect_firmware_at(missing, missing, "x86_64");
         assert_eq!(info.mode, FirmwareMode::Bios);
         assert_eq!(info.grub_target, "i386-pc");
-        assert!(!info.efi_vars_available);
         assert!(info.warning.is_none());
     }
 
@@ -126,7 +122,6 @@ mod tests {
         let info = detect_firmware_at(&efi, &vars, "x86_64");
         assert_eq!(info.mode, FirmwareMode::Uefi);
         assert_eq!(info.grub_target, "x86_64-efi");
-        assert!(!info.efi_vars_available);
         assert!(info.warning.is_some());
 
         let _ = fs::remove_dir_all(&efi);
@@ -142,7 +137,6 @@ mod tests {
         let info = detect_firmware_at(&efi, &vars, "aarch64");
         assert_eq!(info.mode, FirmwareMode::Uefi);
         assert_eq!(info.grub_target, "arm64-efi");
-        assert!(info.efi_vars_available);
         assert!(info.warning.is_none());
 
         let _ = fs::remove_dir_all(&efi);

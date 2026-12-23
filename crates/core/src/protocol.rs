@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bootloader::Bootloader;
-use crate::disk::{EspPartition, ParchInstallation};
+use crate::disk::{ParchInstallation, PartitionInfo};
 use crate::firmware::FirmwareInfo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,17 +18,8 @@ pub enum LogLevel {
 pub struct ScanReport {
     pub firmware: FirmwareInfo,
     pub installations: Vec<ParchInstallation>,
-    pub esp_partitions: Vec<EspPartition>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RepairRequest {
-    pub device: String,
-    pub subvolume: Option<String>,
-    pub bootloader: Bootloader,
-    pub esp_device: Option<String>,
-    pub esp_mountpoint: Option<String>,
-    pub dry_run: bool,
+    pub esp_partitions: Vec<PartitionInfo>,
+    pub boot_partitions: Vec<PartitionInfo>,
 }
 
 /// JSON-line events emitted by `parch-bootloader-helper` and consumed by the GUI.

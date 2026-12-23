@@ -10,11 +10,11 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use parch_bootloader_core::bootloader::Bootloader;
 use parch_bootloader_core::config::{APP_ID, APP_NAME, ESP_MOUNTPOINTS};
-use parch_bootloader_core::disk::{EspPartition, ParchInstallation};
+use parch_bootloader_core::disk::{ParchInstallation, PartitionInfo};
 use parch_bootloader_core::firmware::{FirmwareInfo, FirmwareMode};
-use parch_bootloader_core::protocol::{HelperEvent, LogLevel, RepairRequest, ScanReport};
+use parch_bootloader_core::protocol::{HelperEvent, LogLevel, ScanReport};
 
-use crate::backend::{self, BackendMessage};
+use crate::backend::{self, BackendMessage, RepairRequest};
 
 const UI_PREFIX: &str = "/org/parchlinux/BootloaderRecovery/ui";
 const PARCH_WEBSITE_URL: &str = "https://parchlinux.com";
@@ -25,12 +25,12 @@ const ISSUE_URL: &str = "https://github.com/ParchLinux/parch-grub-fixer/issues";
 struct AppState {
     firmware: Option<FirmwareInfo>,
     installations: Vec<ParchInstallation>,
-    esp_partitions: Vec<EspPartition>,
+    esp_partitions: Vec<PartitionInfo>,
+    boot_partitions: Vec<PartitionInfo>,
     selected_installation: Option<usize>,
     selected_bootloader: Option<Bootloader>,
     dynamic_install_rows: Vec<adw::ActionRow>,
     dynamic_bootloader_rows: Vec<adw::ActionRow>,
-    esp_device_list: Vec<String>,
     dry_run: bool,
     scanning: bool,
     repairing: bool,
@@ -39,7 +39,6 @@ struct AppState {
 #[derive(Clone)]
 struct Widgets {
     window: adw::ApplicationWindow,
-    toast_overlay: adw::ToastOverlay,
     nav_view: adw::NavigationView,
 
     // Scan page
@@ -60,6 +59,7 @@ struct Widgets {
     target_os_row: adw::ActionRow,
     target_firmware_row: adw::ActionRow,
     bootloaders_group: adw::PreferencesGroup,
+    boot_partition_row: adw::ComboRow,
     esp_group: adw::PreferencesGroup,
     esp_partition_row: adw::ComboRow,
     esp_mountpoint_row: adw::ComboRow,
@@ -104,9 +104,6 @@ fn load_widgets(app: &adw::Application) -> Widgets {
 
     Widgets {
         window,
-        toast_overlay: win_builder
-            .object("toast_overlay")
-            .expect("toast_overlay missing"),
         nav_view,
 
         scan_page,
@@ -149,6 +146,9 @@ fn load_widgets(app: &adw::Application) -> Widgets {
         bootloaders_group: repair_builder
             .object("bootloaders_group")
             .expect("bootloaders_group missing"),
+        boot_partition_row: repair_builder
+            .object("boot_partition_row")
+            .expect("boot_partition_row missing"),
         esp_group: repair_builder.object("esp_group").expect("esp_group missing"),
         esp_partition_row: repair_builder
             .object("esp_partition_row")
@@ -226,6 +226,17 @@ pub fn build_and_present(app: &adw::Application, dry_run: bool) {
             .connect_clicked(move |_| start_scan(&w_cb, &state_cb));
     }
 
+    // Automatically switch ESP mountpoint away from "/boot" if a separate /boot is chosen.
+    {
+        let esp_mp_row = w.esp_mountpoint_row.clone();
+        w.boot_partition_row.connect_selected_notify(move |row| {
+            if row.selected() > 0 && esp_mp_row.selected() == 0 {
+                // Index 2 is "/boot/efi" in ESP_MOUNTPOINTS.
+                esp_mp_row.set_selected(2);
+            }
+        });
+    }
+
     // Wire repair button.
     {
         let w_cb = w.clone();
@@ -287,10 +298,11 @@ fn register_window_actions(w: &Widgets) {
     w.window.add_action(&about_action);
 }
 
-fn show_toast(w: &Widgets, message: &str) {
-    let toast = adw::Toast::new(message);
-    toast.set_timeout(5);
-    w.toast_overlay.add_toast(toast);
+fn firmware_subtitle(mode: FirmwareMode) -> &'static str {
+    match mode {
+        FirmwareMode::Uefi => "GRUB (bootloader-id=Parch) and rEFInd supported if installed",
+        FirmwareMode::Bios => "Legacy BIOS — GRUB only",
+    }
 }
 
 fn start_scan(w: &Widgets, state: &Rc<RefCell<AppState>>) {
@@ -345,6 +357,7 @@ fn apply_scan_report(w: &Widgets, state: &Rc<RefCell<AppState>>, report: ScanRep
         st.firmware = Some(report.firmware.clone());
         st.installations = report.installations;
         st.esp_partitions = report.esp_partitions;
+        st.boot_partitions = report.boot_partitions;
     }
 
     // Firmware banner & row.
@@ -357,12 +370,9 @@ fn apply_scan_report(w: &Widgets, state: &Rc<RefCell<AppState>>, report: ScanRep
     }
 
     let fw_title = format!("{} ({})", report.firmware.mode, report.firmware.arch);
-    let fw_subtitle = match report.firmware.mode {
-        FirmwareMode::Uefi => "GRUB and rEFInd supported (only installed ones can be repaired)",
-        FirmwareMode::Bios => "Legacy BIOS mode — only GRUB is supported",
-    };
     w.firmware_row.set_title(&escape(&fw_title));
-    w.firmware_row.set_subtitle(&escape(fw_subtitle));
+    w.firmware_row
+        .set_subtitle(&escape(firmware_subtitle(report.firmware.mode)));
     w.firmware_badge
         .set_label(if report.firmware.mode == FirmwareMode::Uefi {
             "UEFI"
@@ -382,11 +392,7 @@ fn apply_scan_report(w: &Widgets, state: &Rc<RefCell<AppState>>, report: ScanRep
         let install = state.borrow().installations[idx].clone();
         let row = adw::ActionRow::new();
 
-        let title = match &install.os_version {
-            Some(ver) => format!("{} {ver}", install.os_name),
-            None => install.os_name.clone(),
-        };
-        row.set_title(&escape(&title));
+        row.set_title(&escape(&install.os_name));
 
         let mut parts = vec![install.device.clone(), install.fstype.clone()];
         if let Some(subvol) = &install.subvolume {
@@ -403,7 +409,7 @@ fn apply_scan_report(w: &Widgets, state: &Rc<RefCell<AppState>>, report: ScanRep
             .bootloaders
             .iter()
             .filter(|b| b.available)
-            .map(|b| b.display_name.as_str())
+            .map(|b| b.kind.display_name())
             .collect();
         let bl_summary = if available_names.is_empty() {
             "no compatible bootloader installed".to_string()
@@ -432,7 +438,7 @@ fn apply_scan_report(w: &Widgets, state: &Rc<RefCell<AppState>>, report: ScanRep
 }
 
 fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usize) {
-    let (firmware, install, esps) = {
+    let (firmware, install, esps, boots) = {
         let mut st = state.borrow_mut();
         st.selected_installation = Some(install_idx);
         st.selected_bootloader = None;
@@ -443,6 +449,7 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
             st.firmware.clone(),
             st.installations[install_idx].clone(),
             st.esp_partitions.clone(),
+            st.boot_partitions.clone(),
         )
     };
 
@@ -450,26 +457,17 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
         return;
     };
 
-    let os_title = match &install.os_version {
-        Some(ver) => format!("{} {ver}", install.os_name),
-        None => install.os_name.clone(),
-    };
     let mut os_sub = vec![install.device.clone(), install.fstype.clone()];
     if let Some(subvol) = &install.subvolume {
         os_sub.push(format!("subvol={subvol}"));
     }
-    w.target_os_row.set_title(&escape(&os_title));
+    w.target_os_row.set_title(&escape(&install.os_name));
     w.target_os_row.set_subtitle(&escape(&os_sub.join(" • ")));
 
     w.target_firmware_row
         .set_title(&escape(&format!("{} ({})", firmware.mode, firmware.arch)));
-    w.target_firmware_row.set_subtitle(&escape(
-        if firmware.mode == FirmwareMode::Uefi {
-            "GRUB (bootloader-id=Parch) and rEFInd supported if installed"
-        } else {
-            "Legacy BIOS — GRUB only"
-        },
-    ));
+    w.target_firmware_row
+        .set_subtitle(&escape(firmware_subtitle(firmware.mode)));
 
     // Build bootloader radio rows strictly from compatibility + installation status.
     let mut radio_root: Option<gtk4::CheckButton> = None;
@@ -478,7 +476,7 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
 
     for info in &install.bootloaders {
         let row = adw::ActionRow::new();
-        row.set_title(&escape(&info.display_name));
+        row.set_title(&escape(info.kind.display_name()));
 
         let subtitle = if info.available {
             match info.kind {
@@ -543,12 +541,31 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
         w.repair_button.set_sensitive(false);
     }
 
+    // Populate optional separate /boot partition selector (excluding the chosen root).
+    {
+        let mut labels = vec!["None (part of root)".to_string()];
+        for part in boots.iter().filter(|b| b.device != install.device) {
+            let mut desc = vec![part.device.clone(), part.fstype.clone()];
+            if let Some(size) = &part.size {
+                desc.push(size.clone());
+            }
+            if let Some(label) = &part.label
+                && !label.is_empty()
+            {
+                desc.push(label.clone());
+            }
+            labels.push(desc.join(" • "));
+        }
+        let model = gtk4::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+        w.boot_partition_row.set_model(Some(&model));
+        w.boot_partition_row.set_selected(0);
+    }
+
     // Configure ESP selector for UEFI mode.
     if firmware.mode == FirmwareMode::Uefi {
         w.esp_group.set_visible(true);
 
         let mut labels = Vec::new();
-        let mut dev_list = Vec::new();
         for esp in &esps {
             let mut desc = vec![esp.device.clone()];
             if let Some(size) = &esp.size {
@@ -559,44 +576,30 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
             {
                 desc.push(label.clone());
             }
-            if esp.is_gpt_esp {
-                desc.push("GPT ESP".to_string());
+            desc.push(if esp.is_gpt_esp {
+                "GPT ESP".to_string()
             } else {
-                desc.push("FAT32".to_string());
-            }
+                "FAT32".to_string()
+            });
             labels.push(desc.join(" • "));
-            dev_list.push(esp.device.clone());
         }
 
         let model = gtk4::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
         w.esp_partition_row.set_model(Some(&model));
 
-        // Pick best default ESP: fstab hint -> same-disk GPT ESP -> first entry.
-        let best_idx = install
-            .esp_hint
-            .as_ref()
-            .and_then(|h| h.device.as_deref())
-            .and_then(|dev| dev_list.iter().position(|d| d == dev))
-            .or_else(|| {
-                esps.iter()
-                    .position(|e| e.is_gpt_esp && e.parent_disk == install.parent_disk)
-            })
+        // Pick best default ESP: same-disk GPT ESP -> first GPT ESP -> first FAT32.
+        let best_idx = esps
+            .iter()
+            .position(|e| e.is_gpt_esp && e.parent_disk == install.parent_disk)
             .or_else(|| esps.iter().position(|e| e.is_gpt_esp))
-            .or(if dev_list.is_empty() { None } else { Some(0) });
+            .or(if esps.is_empty() { None } else { Some(0) });
 
         if let Some(idx) = best_idx {
             w.esp_partition_row.set_selected(idx as u32);
         }
 
-        // Pre-select mountpoint from target fstab hint if present.
-        let mp_idx = install
-            .esp_hint
-            .as_ref()
-            .and_then(|h| ESP_MOUNTPOINTS.iter().position(|m| *m == h.mountpoint))
-            .unwrap_or(0);
-        w.esp_mountpoint_row.set_selected(mp_idx as u32);
-
-        state.borrow_mut().esp_device_list = dev_list;
+        // Default ESP mountpoint to /boot/efi (safest when /boot may be separate or root).
+        w.esp_mountpoint_row.set_selected(2);
 
         if esps.is_empty() {
             w.bootloader_warning_banner
@@ -606,7 +609,6 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
         }
     } else {
         w.esp_group.set_visible(false);
-        state.borrow_mut().esp_device_list.clear();
     }
 
     w.nav_view.push(&w.repair_page);
@@ -618,11 +620,22 @@ fn build_repair_request(w: &Widgets, state: &Rc<RefCell<AppState>>) -> Option<Re
     let install = st.installations.get(st.selected_installation?)?;
     let bootloader = st.selected_bootloader?;
 
+    let boot_sel = w.boot_partition_row.selected() as usize;
+    let boot_device = if boot_sel == 0 {
+        None
+    } else {
+        st.boot_partitions
+            .iter()
+            .filter(|b| b.device != install.device)
+            .nth(boot_sel - 1)
+            .map(|b| b.device.clone())
+    };
+
     let (esp_device, esp_mountpoint) = if firmware.mode == FirmwareMode::Uefi {
         let sel_idx = w.esp_partition_row.selected() as usize;
-        let esp_dev = st.esp_device_list.get(sel_idx).cloned();
+        let esp_dev = st.esp_partitions.get(sel_idx).map(|e| e.device.clone());
         let mp_idx = w.esp_mountpoint_row.selected() as usize;
-        let esp_mp = ESP_MOUNTPOINTS.get(mp_idx).copied().unwrap_or("/boot");
+        let esp_mp = ESP_MOUNTPOINTS.get(mp_idx).copied().unwrap_or("/boot/efi");
         (esp_dev, Some(esp_mp.to_string()))
     } else {
         (None, None)
@@ -632,6 +645,7 @@ fn build_repair_request(w: &Widgets, state: &Rc<RefCell<AppState>>) -> Option<Re
         device: install.device.clone(),
         subvolume: install.subvolume.clone(),
         bootloader,
+        boot_device,
         esp_device,
         esp_mountpoint,
         dry_run: st.dry_run,
@@ -640,7 +654,6 @@ fn build_repair_request(w: &Widgets, state: &Rc<RefCell<AppState>>) -> Option<Re
 
 fn confirm_and_start_repair(w: &Widgets, state: &Rc<RefCell<AppState>>) {
     let Some(req) = build_repair_request(w, state) else {
-        show_toast(w, "Please select a valid bootloader.");
         return;
     };
 
@@ -649,6 +662,10 @@ fn confirm_and_start_repair(w: &Widgets, state: &Rc<RefCell<AppState>>) {
         return;
     }
 
+    let boot_note = match &req.boot_device {
+        Some(dev) => format!("\n/boot: {dev}"),
+        None => String::new(),
+    };
     let esp_note = match (&req.esp_device, &req.esp_mountpoint) {
         (Some(dev), Some(mp)) => format!("\nESP: {dev} (mounted at {mp})"),
         _ => String::new(),
@@ -658,7 +675,7 @@ fn confirm_and_start_repair(w: &Widgets, state: &Rc<RefCell<AppState>>) {
         None => String::new(),
     };
     let body = format!(
-        "This will reinstall {} on {}{subvol_note}.{esp_note}\n\nMake sure no other tool is modifying this disk.",
+        "This will reinstall {} on {}{subvol_note}.{boot_note}{esp_note}\n\nMake sure no other tool is modifying this disk.",
         req.bootloader.display_name(),
         req.device,
     );

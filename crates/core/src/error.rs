@@ -25,9 +25,6 @@ pub enum RecoveryError {
         source: std::io::Error,
     },
 
-    #[error("No Arch-based GNU/Linux installations were found on this machine.")]
-    NoInstallationsFound,
-
     #[error("Could not determine the parent disk for partition `{0}`.")]
     ParentDiskNotFound(String),
 
@@ -48,9 +45,6 @@ pub enum RecoveryError {
 
     #[error("Invalid ESP mountpoint `{0}`. Expected one of /boot, /efi, or /boot/efi.")]
     InvalidEspMountpoint(String),
-
-    #[error("Device `{0}` was not found.")]
-    DeviceNotFound(String),
 }
 
 pub type Result<T> = std::result::Result<T, RecoveryError>;

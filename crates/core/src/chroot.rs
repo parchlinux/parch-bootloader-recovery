@@ -6,20 +6,13 @@ use crate::error::{RecoveryError, Result};
 use crate::exec::CommandRunner;
 use crate::firmware::FirmwareMode;
 
-enum ResolvBackup {
-    Symlink(PathBuf),
-    File(Vec<u8>),
-    Absent,
-}
-
-/// Manages the lifecycle of a target Parch root mount, bind-mounts, ESP mount,
-/// and `/etc/resolv.conf` backup, guaranteeing cleanup in reverse order on drop.
+/// Manages the lifecycle of a target root mount, optional `/boot` mount, ESP mount,
+/// and chroot bind-mounts, unmounting everything in reverse order on drop.
 pub struct ChrootSession {
     root: PathBuf,
     owned_root: bool,
     created_root_dir: bool,
     mounted_targets: Vec<PathBuf>,
-    resolv_backup: Option<ResolvBackup>,
     runner: CommandRunner,
     cleaned_up: bool,
 }
@@ -43,7 +36,6 @@ impl ChrootSession {
                 owned_root: false,
                 created_root_dir: false,
                 mounted_targets: Vec::new(),
-                resolv_backup: None,
                 runner,
                 cleaned_up: false,
             });
@@ -63,9 +55,7 @@ impl ChrootSession {
         let root_str = root.to_string_lossy().into_owned();
         if let Some(subvol) = subvolume {
             let opts = format!("subvol={subvol}");
-            log(&format!(
-                "Mounting {device} (subvol={subvol}) at {root_str}"
-            ));
+            log(&format!("Mounting {device} (subvol={subvol}) at {root_str}"));
             if !runner.dry_run {
                 runner.run_checked("mount", &["-o", &opts, device, &root_str])?;
             }
@@ -81,7 +71,6 @@ impl ChrootSession {
             owned_root: true,
             created_root_dir: !existed,
             mounted_targets: Vec::new(),
-            resolv_backup: None,
             runner,
             cleaned_up: false,
         })
@@ -91,54 +80,32 @@ impl ChrootSession {
         &self.root
     }
 
-    /// Bind-mount `/dev`, `/dev/pts`, `/proc`, `/sys`, `/run`, and (in UEFI mode)
-    /// `/sys/firmware/efi/efivars`, then copy `/etc/resolv.conf`.
-    pub fn prepare_binds<F>(&mut self, firmware: FirmwareMode, mut log: F) -> Result<()>
+    /// Mount a separate `/boot` partition inside the target root before mounting the ESP.
+    pub fn mount_boot<F>(&mut self, boot_device: &str, mut log: F) -> Result<()>
     where
         F: FnMut(&str),
     {
-        for source in BIND_SOURCES {
-            self.bind_mount(source, &mut log)?;
-        }
-
-        if firmware == FirmwareMode::Uefi
-            && Path::new(EFI_VARS_PATH).is_dir()
-            && let Err(err) = self.bind_mount(EFI_VARS_PATH, &mut log)
-        {
-            log(&format!(
-                "Warning: could not bind-mount {EFI_VARS_PATH}: {err}"
-            ));
-        }
-
-        self.backup_and_copy_resolv_conf(&mut log);
-        Ok(())
-    }
-
-    fn bind_mount<F>(&mut self, source: &str, log: &mut F) -> Result<()>
-    where
-        F: FnMut(&str),
-    {
-        let rel = source.trim_start_matches('/');
-        let target = self.root.join(rel);
+        let target = self.root.join("boot");
         let target_str = target.to_string_lossy().into_owned();
 
         if self.runner.dry_run {
-            log(&format!("[dry-run] mount --bind {source} {target_str}"));
+            log(&format!("[dry-run] mount {boot_device} {target_str}"));
             return Ok(());
         }
 
         if is_mountpoint(&self.runner, &target) {
+            log("Target /boot is already mounted.");
             return Ok(());
         }
 
-        fs::create_dir_all(&target).map_err(|source_err| RecoveryError::Io {
+        fs::create_dir_all(&target).map_err(|source| RecoveryError::Io {
             path: target_str.clone(),
-            source: source_err,
+            source,
         })?;
 
-        log(&format!("Bind-mounting {source} -> {target_str}"));
+        log(&format!("Mounting /boot partition {boot_device} at {target_str}"));
         self.runner
-            .run_checked("mount", &["--bind", source, &target_str])?;
+            .run_checked("mount", &[boot_device, &target_str])?;
         self.mounted_targets.push(target);
         Ok(())
     }
@@ -154,7 +121,7 @@ impl ChrootSession {
         None
     }
 
-    /// Mount an EFI System Partition at `mountpoint` (must be `/boot`, `/efi`, or `/boot/efi`).
+    /// Mount an EFI System Partition at `mountpoint` (`/boot`, `/efi`, or `/boot/efi`).
     pub fn mount_esp<F>(&mut self, esp_device: &str, mountpoint: &str, mut log: F) -> Result<String>
     where
         F: FnMut(&str),
@@ -185,7 +152,55 @@ impl ChrootSession {
         Ok(normalized.to_string())
     }
 
-    /// Run a command inside the chroot, streaming stdout/stderr lines.
+    /// Bind-mount `/dev`, `/dev/pts`, `/proc`, `/sys`, `/run`, and (in UEFI mode) `efivars`.
+    pub fn prepare_binds<F>(&mut self, firmware: FirmwareMode, mut log: F) -> Result<()>
+    where
+        F: FnMut(&str),
+    {
+        for source in BIND_SOURCES {
+            self.bind_mount(source, &mut log)?;
+        }
+
+        if firmware == FirmwareMode::Uefi
+            && Path::new(EFI_VARS_PATH).is_dir()
+            && let Err(err) = self.bind_mount(EFI_VARS_PATH, &mut log)
+        {
+            log(&format!(
+                "Warning: could not bind-mount {EFI_VARS_PATH}: {err}"
+            ));
+        }
+
+        Ok(())
+    }
+
+    fn bind_mount<F>(&mut self, source: &str, log: &mut F) -> Result<()>
+    where
+        F: FnMut(&str),
+    {
+        let target = self.root.join(source.trim_start_matches('/'));
+        let target_str = target.to_string_lossy().into_owned();
+
+        if self.runner.dry_run {
+            log(&format!("[dry-run] mount --bind {source} {target_str}"));
+            return Ok(());
+        }
+
+        if is_mountpoint(&self.runner, &target) {
+            return Ok(());
+        }
+
+        fs::create_dir_all(&target).map_err(|source_err| RecoveryError::Io {
+            path: target_str.clone(),
+            source: source_err,
+        })?;
+
+        log(&format!("Bind-mounting {source} -> {target_str}"));
+        self.runner
+            .run_checked("mount", &["--bind", source, &target_str])?;
+        self.mounted_targets.push(target);
+        Ok(())
+    }
+
     pub fn run_streaming<F>(&self, command: &[&str], on_line: F) -> Result<()>
     where
         F: FnMut(bool, String),
@@ -195,68 +210,6 @@ impl ChrootSession {
         args.push(root_str.as_str());
         args.extend_from_slice(command);
         self.runner.run_streaming("chroot", &args, on_line)
-    }
-
-    fn backup_and_copy_resolv_conf<F>(&mut self, log: &mut F)
-    where
-        F: FnMut(&str),
-    {
-        if self.runner.dry_run {
-            return;
-        }
-
-        let host_resolv = Path::new("/etc/resolv.conf");
-        let Ok(content) = fs::read(host_resolv) else {
-            return;
-        };
-
-        let target = self.root.join("etc/resolv.conf");
-        let backup = match fs::symlink_metadata(&target) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                match fs::read_link(&target) {
-                    Ok(link_target) => ResolvBackup::Symlink(link_target),
-                    Err(_) => return,
-                }
-            }
-            Ok(_) => match fs::read(&target) {
-                Ok(bytes) => ResolvBackup::File(bytes),
-                Err(_) => return,
-            },
-            Err(_) => ResolvBackup::Absent,
-        };
-
-        if let Some(parent) = target.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-
-        if matches!(backup, ResolvBackup::Symlink(_)) {
-            let _ = fs::remove_file(&target);
-        }
-
-        if fs::write(&target, content).is_ok() {
-            self.resolv_backup = Some(backup);
-        } else {
-            log("Warning: could not copy /etc/resolv.conf into chroot.");
-        }
-    }
-
-    fn restore_resolv_conf(&mut self) {
-        let Some(backup) = self.resolv_backup.take() else {
-            return;
-        };
-        let target = self.root.join("etc/resolv.conf");
-        match backup {
-            ResolvBackup::Symlink(link_target) => {
-                let _ = fs::remove_file(&target);
-                let _ = std::os::unix::fs::symlink(link_target, &target);
-            }
-            ResolvBackup::File(bytes) => {
-                let _ = fs::write(&target, bytes);
-            }
-            ResolvBackup::Absent => {
-                let _ = fs::remove_file(&target);
-            }
-        }
     }
 
     /// Unmount everything mounted by this session in reverse order.
@@ -270,8 +223,6 @@ impl ChrootSession {
             self.mounted_targets.clear();
             return;
         }
-
-        self.restore_resolv_conf();
 
         for target in self.mounted_targets.drain(..).rev() {
             unmount_with_fallback(&self.runner, &target);

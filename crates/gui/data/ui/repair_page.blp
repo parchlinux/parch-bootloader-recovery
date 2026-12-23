@@ -54,6 +54,16 @@ Adw.NavigationPage repair_page {
           description: "Only bootloaders compatible with the current firmware mode and installed on the selected system can be repaired.";
         }
 
+        Adw.PreferencesGroup {
+          title: "Separate /boot Partition";
+          description: "Optional — choose only if /boot is on its own partition separate from root.";
+
+          Adw.ComboRow boot_partition_row {
+            title: "/boot Partition";
+            subtitle: "Mounted before the EFI System Partition";
+          }
+        }
+
         Adw.PreferencesGroup esp_group {
           title: "EFI System Partition";
           description: "Required for UEFI bootloader installation.";

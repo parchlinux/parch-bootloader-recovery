@@ -73,7 +73,6 @@ mod tests {
             mode: FirmwareMode::Uefi,
             arch: "x86_64".into(),
             grub_target: "x86_64-efi".into(),
-            efi_vars_available: true,
             warning: None,
         };
         let args = build_install_args(&fw, "/dev/nvme0n1", Some("/boot/efi")).unwrap();
@@ -94,7 +93,6 @@ mod tests {
             mode: FirmwareMode::Uefi,
             arch: "x86_64".into(),
             grub_target: "x86_64-efi".into(),
-            efi_vars_available: true,
             warning: None,
         };
         assert!(matches!(
@@ -109,7 +107,6 @@ mod tests {
             mode: FirmwareMode::Bios,
             arch: "x86_64".into(),
             grub_target: "i386-pc".into(),
-            efi_vars_available: false,
             warning: None,
         };
         let args = build_install_args(&fw, "/dev/sda", None).unwrap();
