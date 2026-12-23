@@ -3,6 +3,8 @@
 A GRUB/refind bootloader recovery tool for Arch based distros , written in rust , structured as a Cargo workspace with a
 GTK4 + Libadwaita + Blueprint frontend and a separate privileged helper.
 
+![PBF Screenshot](image/screenshot.png)
+
 ## Workspace Crates
 
 - **`crates/core` (`parch-bootloader-core`)**: Firmware detection (`UEFI` /
