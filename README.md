@@ -1,6 +1,6 @@
 # parch-bootloader-recovery
 
-A Rust rewrite of `parch-grub-fixer` structured as a Cargo workspace with a
+A GRUB/refind bootloader recovery tool for Arch based distros , written in rust , structured as a Cargo workspace with a
 GTK4 + Libadwaita + Blueprint frontend and a separate privileged helper.
 
 ## Workspace Crates
@@ -63,3 +63,5 @@ Installed paths:
 - `/usr/share/icons/hicolor/scalable/apps/org.parchlinux.BootloaderRecovery.svg`
 - `/usr/share/applications/org.parchlinux.BootloaderRecovery.desktop`
 - `/usr/share/polkit-1/actions/org.parchlinux.BootloaderRecovery.policy`
+
+This project is licensed under GPL3
