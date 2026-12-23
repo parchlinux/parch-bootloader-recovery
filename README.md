@@ -3,7 +3,7 @@
 A GRUB/refind bootloader recovery tool for Arch based distros , written in rust , structured as a Cargo workspace with a
 GTK4 + Libadwaita + Blueprint frontend and a separate privileged helper.
 
-![PBF Screenshot](image/screenshot.png)
+![PBF Screenshot](images/screenshot.png)
 
 ## Workspace Crates
 

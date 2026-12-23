@@ -1,7 +1,53 @@
+use std::fs;
+use std::path::Path;
+
 use crate::chroot::ChrootSession;
 use crate::config::GRUB_BOOTLOADER_ID;
 use crate::error::{RecoveryError, Result};
 use crate::firmware::{FirmwareInfo, FirmwareMode};
+
+/// Return true when `GRUB_DISABLE_OS_PROBER=false` is explicitly uncommented in `/etc/default/grub`.
+pub fn is_os_prober_enabled(grub_default: &str) -> bool {
+    grub_default.lines().any(|raw| {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return false;
+        }
+        line.split_once('=').is_some_and(|(key, val)| {
+            key.trim() == "GRUB_DISABLE_OS_PROBER"
+                && val.trim().trim_matches('"').trim_matches('\'').eq_ignore_ascii_case("false")
+        })
+    })
+}
+
+fn warn_os_prober_status<F>(root: &Path, on_line: &mut F)
+where
+    F: FnMut(bool, String),
+{
+    if !root.join("usr/bin/os-prober").exists() {
+        on_line(
+            true,
+            "Warning: os-prober is not installed on the target system; other operating systems \
+             (e.g. Windows) will not be added to the GRUB menu."
+                .to_string(),
+        );
+        return;
+    }
+
+    let enabled = fs::read_to_string(root.join("etc/default/grub"))
+        .map(|content| is_os_prober_enabled(&content))
+        .unwrap_or(false);
+
+    if !enabled {
+        on_line(
+            true,
+            "Warning: GRUB_DISABLE_OS_PROBER=false is not enabled in /etc/default/grub; \
+             os-prober will be skipped and other operating systems (e.g. Windows) may not \
+             appear in the GRUB menu."
+                .to_string(),
+        );
+    }
+}
 
 /// Build the `grub-install` argument list inside chroot.
 pub fn build_install_args(
@@ -50,6 +96,7 @@ where
     );
     session.run_streaming(&arg_refs, &mut on_line)?;
 
+    warn_os_prober_status(session.root(), &mut on_line);
     on_line(false, "Regenerating /boot/grub/grub.cfg...".to_string());
     session.run_streaming(&["grub-mkconfig", "-o", "/boot/grub/grub.cfg"], &mut on_line)?;
 
@@ -111,5 +158,14 @@ mod tests {
         };
         let args = build_install_args(&fw, "/dev/sda", None).unwrap();
         assert_eq!(args, vec!["grub-install", "--target=i386-pc", "/dev/sda"]);
+    }
+
+    #[test]
+    fn detects_os_prober_setting_in_grub_default() {
+        assert!(!is_os_prober_enabled("#GRUB_DISABLE_OS_PROBER=false\n"));
+        assert!(!is_os_prober_enabled("GRUB_DISABLE_OS_PROBER=true\n"));
+        assert!(!is_os_prober_enabled("GRUB_DEFAULT=0\n"));
+        assert!(is_os_prober_enabled("GRUB_DISABLE_OS_PROBER=false\n"));
+        assert!(is_os_prober_enabled("GRUB_DISABLE_OS_PROBER=\"false\"\n"));
     }
 }
