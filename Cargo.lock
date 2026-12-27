@@ -610,7 +610,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "parch-bootloader-core"
+name = "parch-recovery-core"
 version = "0.1.0"
 dependencies = [
  "nix",
@@ -620,23 +620,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "parch-bootloader-gui"
+name = "parch-recovery-gui"
 version = "0.1.0"
 dependencies = [
  "glib-build-tools",
  "gtk4",
  "libadwaita",
- "parch-bootloader-core",
+ "parch-recovery-core",
  "serde_json",
 ]
 
 [[package]]
-name = "parch-bootloader-helper"
+name = "parch-recovery-helper"
 version = "0.1.0"
 dependencies = [
  "clap",
  "nix",
- "parch-bootloader-core",
+ "parch-recovery-core",
  "serde_json",
 ]
 

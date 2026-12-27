@@ -6,15 +6,15 @@
   <vendor>Parch Linux</vendor>
   <vendor_url>https://parchlinux.com</vendor_url>
 
-  <action id="org.parchlinux.bootloader-recovery.helper">
-    <description>Scan disks and repair Parch Linux bootloaders</description>
-    <message>Authentication is required to inspect partitions and reinstall bootloaders.</message>
+  <action id="org.parchlinux.recovery.helper">
+    <description>Scan disks, diagnose boot issues, and repair bootloaders</description>
+    <message>Authentication is required to inspect partitions, run recovery checks, and reinstall bootloaders.</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/parch-bootloader-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/parch-recovery-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">false</annotate>
   </action>
 </policyconfig>

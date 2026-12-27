@@ -38,7 +38,7 @@ fn main() {
     let gresource_xml_path = out_dir.join("resources.gresource.xml");
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/org/parchlinux/BootloaderRecovery/ui">
+  <gresource prefix="/org/parchlinux/Recovery/ui">
     <file compressed="true" preprocess="xml-stripblanks" alias="window.ui">ui/window.ui</file>
     <file compressed="true" preprocess="xml-stripblanks" alias="scan_page.ui">ui/scan_page.ui</file>
     <file compressed="true" preprocess="xml-stripblanks" alias="repair_page.ui">ui/repair_page.ui</file>
@@ -51,6 +51,6 @@ fn main() {
     glib_build_tools::compile_resources(
         &[out_dir.to_string_lossy().as_ref()],
         &gresource_xml_path.to_string_lossy(),
-        "parch_bootloader_recovery.gresource",
+        "parch_recovery.gresource",
     );
 }

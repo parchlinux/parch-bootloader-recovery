@@ -8,15 +8,16 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use parch_bootloader_core::bootloader::Bootloader;
-use parch_bootloader_core::config::{APP_ID, APP_NAME, ESP_MOUNTPOINTS};
-use parch_bootloader_core::disk::{ParchInstallation, PartitionInfo};
-use parch_bootloader_core::firmware::{FirmwareInfo, FirmwareMode};
-use parch_bootloader_core::protocol::{HelperEvent, LogLevel, ScanReport};
+use parch_recovery_core::bootloader::Bootloader;
+use parch_recovery_core::config::{APP_ID, APP_NAME, ESP_MOUNTPOINTS};
+use parch_recovery_core::diagnostics::{CheckStatus, DiagnosticCheck, FixAction};
+use parch_recovery_core::disk::{ParchInstallation, PartitionInfo};
+use parch_recovery_core::firmware::{FirmwareInfo, FirmwareMode};
+use parch_recovery_core::protocol::{HelperEvent, LogLevel, ScanReport};
 
-use crate::backend::{self, BackendMessage, RepairRequest};
+use crate::backend::{self, BackendMessage, DiagnoseRequest, FixRequest, RepairRequest};
 
-const UI_PREFIX: &str = "/org/parchlinux/BootloaderRecovery/ui";
+const UI_PREFIX: &str = "/org/parchlinux/Recovery/ui";
 const PARCH_WEBSITE_URL: &str = "https://parchlinux.com";
 const PARCH_FORUM_URL: &str = "https://forum.parchlinux.com";
 const ISSUE_URL: &str = "https://github.com/ParchLinux/parch-grub-fixer/issues";
@@ -31,8 +32,11 @@ struct AppState {
     selected_bootloader: Option<Bootloader>,
     dynamic_install_rows: Vec<adw::ActionRow>,
     dynamic_bootloader_rows: Vec<adw::ActionRow>,
+    dynamic_health_rows: Vec<adw::ActionRow>,
+    pending_fixes: Vec<FixAction>,
     dry_run: bool,
     scanning: bool,
+    diagnosing: bool,
     repairing: bool,
 }
 
@@ -63,6 +67,9 @@ struct Widgets {
     esp_group: adw::PreferencesGroup,
     esp_partition_row: adw::ComboRow,
     esp_mountpoint_row: adw::ComboRow,
+    health_group: adw::PreferencesGroup,
+    check_health_button: gtk4::Button,
+    fix_issues_button: gtk4::Button,
     repair_button: gtk4::Button,
 
     // Progress page
@@ -156,6 +163,15 @@ fn load_widgets(app: &adw::Application) -> Widgets {
         esp_mountpoint_row: repair_builder
             .object("esp_mountpoint_row")
             .expect("esp_mountpoint_row missing"),
+        health_group: repair_builder
+            .object("health_group")
+            .expect("health_group missing"),
+        check_health_button: repair_builder
+            .object("check_health_button")
+            .expect("check_health_button missing"),
+        fix_issues_button: repair_builder
+            .object("fix_issues_button")
+            .expect("fix_issues_button missing"),
         repair_button: repair_builder
             .object("repair_button")
             .expect("repair_button missing"),
@@ -197,9 +213,8 @@ pub fn build_and_present(app: &adw::Application, dry_run: bool) {
     }));
 
     if dry_run {
-        w.window
-            .set_title(Some("Parch Bootloader Recovery (Dry Run)"));
-        w.scan_page.set_title("Parch Bootloader Recovery (Dry Run)");
+        w.window.set_title(Some("Parch Recovery (Dry Run)"));
+        w.scan_page.set_title("Parch Recovery (Dry Run)");
         w.repair_page.set_title("Configure Repair (Dry Run)");
         w.repair_button.set_label("Preview Bootloader Repair");
     }
@@ -235,6 +250,20 @@ pub fn build_and_present(app: &adw::Application, dry_run: bool) {
                 esp_mp_row.set_selected(2);
             }
         });
+    }
+
+    // Wire boot health check & fix buttons.
+    {
+        let w_cb = w.clone();
+        let state_cb = state.clone();
+        w.check_health_button
+            .connect_clicked(move |_| start_diagnose(&w_cb, &state_cb));
+    }
+    {
+        let w_cb = w.clone();
+        let state_cb = state.clone();
+        w.fix_issues_button
+            .connect_clicked(move |_| confirm_and_start_fix(&w_cb, &state_cb));
     }
 
     // Wire repair button.
@@ -442,9 +471,15 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
         let mut st = state.borrow_mut();
         st.selected_installation = Some(install_idx);
         st.selected_bootloader = None;
+        st.pending_fixes.clear();
         for row in st.dynamic_bootloader_rows.drain(..) {
             w.bootloaders_group.remove(&row);
         }
+        for row in st.dynamic_health_rows.drain(..) {
+            w.health_group.remove(&row);
+        }
+        w.fix_issues_button.set_visible(false);
+        w.check_health_button.set_sensitive(true);
         (
             st.firmware.clone(),
             st.installations[install_idx].clone(),
@@ -614,12 +649,12 @@ fn open_repair_page(w: &Widgets, state: &Rc<RefCell<AppState>>, install_idx: usi
     w.nav_view.push(&w.repair_page);
 }
 
-fn build_repair_request(w: &Widgets, state: &Rc<RefCell<AppState>>) -> Option<RepairRequest> {
-    let st = state.borrow();
-    let firmware = st.firmware.as_ref()?;
-    let install = st.installations.get(st.selected_installation?)?;
-    let bootloader = st.selected_bootloader?;
-
+fn selected_mount_options(
+    w: &Widgets,
+    st: &AppState,
+    firmware: &FirmwareInfo,
+    install: &ParchInstallation,
+) -> (Option<String>, Option<String>, Option<String>) {
     let boot_sel = w.boot_partition_row.selected() as usize;
     let boot_device = if boot_sel == 0 {
         None
@@ -640,6 +675,217 @@ fn build_repair_request(w: &Widgets, state: &Rc<RefCell<AppState>>) -> Option<Re
     } else {
         (None, None)
     };
+
+    (boot_device, esp_device, esp_mountpoint)
+}
+
+fn start_diagnose(w: &Widgets, state: &Rc<RefCell<AppState>>) {
+    let req = {
+        let mut st = state.borrow_mut();
+        if st.diagnosing {
+            return;
+        }
+        let Some(firmware) = st.firmware.clone() else {
+            return;
+        };
+        let Some(install) = st.selected_installation.and_then(|i| st.installations.get(i)).cloned()
+        else {
+            return;
+        };
+        let (boot_device, esp_device, esp_mountpoint) =
+            selected_mount_options(w, &st, &firmware, &install);
+        st.diagnosing = true;
+        st.pending_fixes.clear();
+        for row in st.dynamic_health_rows.drain(..) {
+            w.health_group.remove(&row);
+        }
+        DiagnoseRequest {
+            device: install.device,
+            fstype: install.fstype,
+            subvolume: install.subvolume,
+            boot_device,
+            esp_device,
+            esp_mountpoint,
+        }
+    };
+
+    w.check_health_button.set_sensitive(false);
+    w.check_health_button.set_label("Checking…");
+    w.fix_issues_button.set_visible(false);
+
+    let rx = backend::run_diagnose(&req);
+    let w = w.clone();
+    let state = state.clone();
+
+    glib::timeout_add_local(Duration::from_millis(40), move || loop {
+        match rx.try_recv() {
+            Ok(BackendMessage::Event(HelperEvent::DiagnosticsComplete { checks })) => {
+                apply_diagnostics(&w, &state, checks);
+            }
+            Ok(BackendMessage::Event(HelperEvent::Error { message })) => {
+                let row = adw::ActionRow::new();
+                row.set_title("Health check failed");
+                row.set_subtitle(&escape(&message));
+                row.add_prefix(&gtk4::Image::from_icon_name("dialog-error-symbolic"));
+                w.health_group.add(&row);
+                state.borrow_mut().dynamic_health_rows.push(row);
+            }
+            Ok(BackendMessage::Event(_)) => {}
+            Ok(BackendMessage::Finished) => {
+                state.borrow_mut().diagnosing = false;
+                w.check_health_button.set_sensitive(true);
+                w.check_health_button.set_label("Check Health");
+                return glib::ControlFlow::Break;
+            }
+            Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
+            Err(TryRecvError::Disconnected) => {
+                state.borrow_mut().diagnosing = false;
+                w.check_health_button.set_sensitive(true);
+                w.check_health_button.set_label("Check Health");
+                return glib::ControlFlow::Break;
+            }
+        }
+    });
+}
+
+fn apply_diagnostics(w: &Widgets, state: &Rc<RefCell<AppState>>, checks: Vec<DiagnosticCheck>) {
+    let mut fixes = Vec::new();
+    let mut rows = Vec::new();
+
+    for check in checks {
+        let row = adw::ActionRow::new();
+        row.set_title(&escape(&check.title));
+        row.set_subtitle(&escape(&check.detail));
+
+        let icon = match check.status {
+            CheckStatus::Ok => "emblem-ok-symbolic",
+            CheckStatus::Warn => "dialog-warning-symbolic",
+            CheckStatus::Error => "dialog-error-symbolic",
+        };
+        let img = gtk4::Image::from_icon_name(icon);
+        match check.status {
+            CheckStatus::Ok => img.add_css_class("success"),
+            CheckStatus::Warn => img.add_css_class("warning"),
+            CheckStatus::Error => img.add_css_class("error"),
+        }
+        row.add_prefix(&img);
+
+        if let Some(fix) = check.fix
+            && !fixes.contains(&fix)
+        {
+            fixes.push(fix);
+        }
+
+        w.health_group.add(&row);
+        rows.push(row);
+    }
+
+    w.fix_issues_button.set_visible(!fixes.is_empty());
+    let mut st = state.borrow_mut();
+    st.pending_fixes = fixes;
+    st.dynamic_health_rows = rows;
+}
+
+fn confirm_and_start_fix(w: &Widgets, state: &Rc<RefCell<AppState>>) {
+    let req = {
+        let st = state.borrow();
+        let Some(firmware) = st.firmware.as_ref() else {
+            return;
+        };
+        let Some(install) = st.selected_installation.and_then(|i| st.installations.get(i)) else {
+            return;
+        };
+        let rebuild_initramfs = st.pending_fixes.contains(&FixAction::RebuildInitramfs);
+        let remove_pacman_lock = st.pending_fixes.contains(&FixAction::RemovePacmanLock);
+        if !rebuild_initramfs && !remove_pacman_lock {
+            return;
+        }
+        let (boot_device, esp_device, esp_mountpoint) =
+            selected_mount_options(w, &st, firmware, install);
+        FixRequest {
+            device: install.device.clone(),
+            subvolume: install.subvolume.clone(),
+            boot_device,
+            esp_device,
+            esp_mountpoint,
+            rebuild_initramfs,
+            remove_pacman_lock,
+            dry_run: st.dry_run,
+        }
+    };
+
+    if req.dry_run {
+        start_fix(w, state, req);
+        return;
+    }
+
+    let mut items = Vec::new();
+    if req.remove_pacman_lock {
+        items.push("• Remove stale /var/lib/pacman/db.lck");
+    }
+    if req.rebuild_initramfs {
+        items.push("• Rebuild initramfs images (mkinitcpio -P)");
+    }
+
+    let dialog = adw::AlertDialog::new(
+        Some("Apply Recovery Fixes?"),
+        Some(&format!(
+            "The following actions will run on {}:\n\n{}",
+            req.device,
+            items.join("\n")
+        )),
+    );
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("apply", "Apply Fixes");
+    dialog.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let w_cb = w.clone();
+    let state_cb = state.clone();
+    dialog.connect_response(Some("apply"), move |_, _| {
+        start_fix(&w_cb, &state_cb, req.clone());
+    });
+
+    dialog.present(Some(&w.window));
+}
+
+fn start_fix(w: &Widgets, state: &Rc<RefCell<AppState>>, req: FixRequest) {
+    {
+        let mut st = state.borrow_mut();
+        if st.repairing {
+            return;
+        }
+        st.repairing = true;
+    }
+
+    w.log_view.buffer().set_text("");
+    w.progress_bar.set_fraction(0.0);
+    w.progress_icon_stack.set_visible_child_name("running");
+    w.progress_back_button.set_visible(false);
+    w.progress_done_button.set_visible(false);
+
+    let mode_label = if req.dry_run { "Dry Run Fixes" } else { "Applying Fixes" };
+    w.progress_window_title.set_title(mode_label);
+    w.progress_window_title.set_subtitle(&req.device);
+    w.progress_title_label
+        .set_label(&format!("{mode_label} on {}…", req.device));
+    w.progress_subtitle_label
+        .set_label("Waiting for helper output…");
+
+    w.nav_view.push(&w.progress_page);
+
+    let rx = backend::run_fix(&req);
+    drive_progress_stream(w.clone(), state.clone(), rx);
+}
+
+fn build_repair_request(w: &Widgets, state: &Rc<RefCell<AppState>>) -> Option<RepairRequest> {
+    let st = state.borrow();
+    let firmware = st.firmware.as_ref()?;
+    let install = st.installations.get(st.selected_installation?)?;
+    let bootloader = st.selected_bootloader?;
+    let (boot_device, esp_device, esp_mountpoint) =
+        selected_mount_options(w, &st, firmware, install);
 
     Some(RepairRequest {
         device: install.device.clone(),
@@ -746,9 +992,14 @@ fn start_repair(w: &Widgets, state: &Rc<RefCell<AppState>>, req: RepairRequest) 
     w.nav_view.push(&w.progress_page);
 
     let rx = backend::run_repair(&req);
-    let w = w.clone();
-    let state = state.clone();
+    drive_progress_stream(w.clone(), state.clone(), rx);
+}
 
+fn drive_progress_stream(
+    w: Widgets,
+    state: Rc<RefCell<AppState>>,
+    rx: std::sync::mpsc::Receiver<BackendMessage>,
+) {
     glib::timeout_add_local(Duration::from_millis(40), move || loop {
         match rx.try_recv() {
             Ok(BackendMessage::Event(ev)) => match ev {
@@ -784,15 +1035,26 @@ fn start_repair(w: &Widgets, state: &Rc<RefCell<AppState>>, req: RepairRequest) 
                     w.progress_back_button.set_visible(true);
                     w.progress_done_button.set_visible(true);
                 }
+                HelperEvent::FixComplete { device, message } => {
+                    w.progress_icon_stack.set_visible_child_name("success");
+                    w.progress_bar.set_fraction(1.0);
+                    w.progress_window_title.set_title("Recovery Complete");
+                    w.progress_window_title.set_subtitle(&device);
+                    w.progress_title_label.set_label("Fixes Applied");
+                    w.progress_subtitle_label.set_label(&message);
+                    append_log(&w, "done", &message);
+                    w.progress_back_button.set_visible(true);
+                    w.progress_done_button.set_visible(true);
+                }
                 HelperEvent::Error { message } => {
                     w.progress_icon_stack.set_visible_child_name("error");
-                    w.progress_window_title.set_title("Repair Failed");
-                    w.progress_title_label.set_label("Bootloader Repair Failed");
+                    w.progress_window_title.set_title("Operation Failed");
+                    w.progress_title_label.set_label("Recovery Operation Failed");
                     w.progress_subtitle_label.set_label(&message);
                     append_log(&w, "error", &message);
                     w.progress_back_button.set_visible(true);
                 }
-                HelperEvent::ScanComplete { .. } => {}
+                HelperEvent::ScanComplete { .. } | HelperEvent::DiagnosticsComplete { .. } => {}
             },
             Ok(BackendMessage::Finished) => {
                 state.borrow_mut().repairing = false;

@@ -4,9 +4,9 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use parch_bootloader_core::bootloader::Bootloader;
-use parch_bootloader_core::config::{HELPER_BIN_NAME, HELPER_SYSTEM_PATH};
-use parch_bootloader_core::protocol::{HelperEvent, LogLevel};
+use parch_recovery_core::bootloader::Bootloader;
+use parch_recovery_core::config::{HELPER_BIN_NAME, HELPER_SYSTEM_PATH};
+use parch_recovery_core::protocol::{HelperEvent, LogLevel};
 
 #[derive(Debug, Clone)]
 pub struct RepairRequest {
@@ -19,13 +19,33 @@ pub struct RepairRequest {
     pub dry_run: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct DiagnoseRequest {
+    pub device: String,
+    pub fstype: String,
+    pub subvolume: Option<String>,
+    pub boot_device: Option<String>,
+    pub esp_device: Option<String>,
+    pub esp_mountpoint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FixRequest {
+    pub device: String,
+    pub subvolume: Option<String>,
+    pub boot_device: Option<String>,
+    pub esp_device: Option<String>,
+    pub esp_mountpoint: Option<String>,
+    pub rebuild_initramfs: bool,
+    pub remove_pacman_lock: bool,
+    pub dry_run: bool,
+}
+
 pub enum BackendMessage {
     Event(HelperEvent),
     Finished,
 }
 
-/// Locate the `parch-bootloader-helper` executable, preferring a sibling binary
-/// next to the running GUI (useful in `target/debug` or `target/release`).
 pub fn locate_helper() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -47,7 +67,7 @@ pub fn locate_helper() -> PathBuf {
 fn spawn_helper(helper_args: Vec<String>, needs_root: bool) -> Receiver<BackendMessage> {
     let (tx, rx) = mpsc::channel();
     let helper_path = locate_helper();
-    let already_root = parch_bootloader_core::is_root();
+    let already_root = parch_recovery_core::is_root();
 
     thread::spawn(move || {
         let mut cmd = if needs_root && !already_root {
@@ -97,7 +117,9 @@ fn spawn_helper(helper_args: Vec<String>, needs_root: bool) -> Receiver<BackendM
                         if matches!(
                             ev,
                             HelperEvent::ScanComplete { .. }
+                                | HelperEvent::DiagnosticsComplete { .. }
                                 | HelperEvent::RepairComplete { .. }
+                                | HelperEvent::FixComplete { .. }
                                 | HelperEvent::Error { .. }
                         ) {
                             saw_terminal_event = true;
@@ -153,6 +175,74 @@ pub fn run_scan() -> Receiver<BackendMessage> {
     spawn_helper(vec!["scan".to_string()], true)
 }
 
+fn push_mount_args(
+    args: &mut Vec<String>,
+    subvolume: Option<&str>,
+    boot_device: Option<&str>,
+    esp_device: Option<&str>,
+    esp_mountpoint: Option<&str>,
+) {
+    if let Some(subvol) = subvolume {
+        args.push("--subvolume".to_string());
+        args.push(subvol.to_string());
+    }
+    if let Some(boot) = boot_device {
+        args.push("--boot".to_string());
+        args.push(boot.to_string());
+    }
+    if let Some(esp) = esp_device {
+        args.push("--esp".to_string());
+        args.push(esp.to_string());
+    }
+    if let Some(esp_mp) = esp_mountpoint {
+        args.push("--esp-mountpoint".to_string());
+        args.push(esp_mp.to_string());
+    }
+}
+
+pub fn run_diagnose(req: &DiagnoseRequest) -> Receiver<BackendMessage> {
+    let mut args = vec![
+        "diagnose".to_string(),
+        "--device".to_string(),
+        req.device.clone(),
+        "--fstype".to_string(),
+        req.fstype.clone(),
+    ];
+    push_mount_args(
+        &mut args,
+        req.subvolume.as_deref(),
+        req.boot_device.as_deref(),
+        req.esp_device.as_deref(),
+        req.esp_mountpoint.as_deref(),
+    );
+    spawn_helper(args, true)
+}
+
+pub fn run_fix(req: &FixRequest) -> Receiver<BackendMessage> {
+    let mut args = vec![
+        "fix".to_string(),
+        "--device".to_string(),
+        req.device.clone(),
+    ];
+    push_mount_args(
+        &mut args,
+        req.subvolume.as_deref(),
+        req.boot_device.as_deref(),
+        req.esp_device.as_deref(),
+        req.esp_mountpoint.as_deref(),
+    );
+    if req.rebuild_initramfs {
+        args.push("--rebuild-initramfs".to_string());
+    }
+    if req.remove_pacman_lock {
+        args.push("--remove-pacman-lock".to_string());
+    }
+    if req.dry_run {
+        args.push("--dry-run".to_string());
+    }
+    spawn_helper(args, !req.dry_run)
+}
+
 pub fn run_repair(req: &RepairRequest) -> Receiver<BackendMessage> {
     let mut args = vec![
         "repair".to_string(),
@@ -161,30 +251,15 @@ pub fn run_repair(req: &RepairRequest) -> Receiver<BackendMessage> {
         "--bootloader".to_string(),
         req.bootloader.as_cli_str().to_string(),
     ];
-
-    if let Some(subvol) = &req.subvolume {
-        args.push("--subvolume".to_string());
-        args.push(subvol.clone());
-    }
-
-    if let Some(boot) = &req.boot_device {
-        args.push("--boot".to_string());
-        args.push(boot.clone());
-    }
-
-    if let Some(esp) = &req.esp_device {
-        args.push("--esp".to_string());
-        args.push(esp.clone());
-    }
-
-    if let Some(esp_mp) = &req.esp_mountpoint {
-        args.push("--esp-mountpoint".to_string());
-        args.push(esp_mp.clone());
-    }
-
+    push_mount_args(
+        &mut args,
+        req.subvolume.as_deref(),
+        req.boot_device.as_deref(),
+        req.esp_device.as_deref(),
+        req.esp_mountpoint.as_deref(),
+    );
     if req.dry_run {
         args.push("--dry-run".to_string());
     }
-
     spawn_helper(args, !req.dry_run)
 }

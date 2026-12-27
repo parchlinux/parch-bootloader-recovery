@@ -1,6 +1,7 @@
 pub mod bootloader;
 pub mod chroot;
 pub mod config;
+pub mod diagnostics;
 pub mod disk;
 pub mod error;
 pub mod exec;
@@ -9,6 +10,7 @@ pub mod protocol;
 
 pub use bootloader::{Bootloader, BootloaderInfo};
 pub use chroot::ChrootSession;
+pub use diagnostics::{CheckStatus, DiagnosticCheck, FixAction};
 pub use disk::{ParchInstallation, PartitionInfo, scan_system};
 pub use error::{RecoveryError, Result};
 pub use exec::CommandRunner;

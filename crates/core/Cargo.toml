@@ -1,10 +1,10 @@
 [package]
-name = "parch-bootloader-core"
+name = "parch-recovery-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Core firmware detection, Parch root discovery, chroot management, and bootloader repair logic"
+description = "Core firmware detection, root discovery, chroot management, diagnostics, and bootloader repair logic for Parch Recovery"
 
 [dependencies]
 serde.workspace = true

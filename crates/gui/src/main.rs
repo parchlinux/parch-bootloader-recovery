@@ -15,16 +15,16 @@ fn main() -> gtk4::glib::ExitCode {
             continue;
         }
         if idx > 0 && (arg == "-h" || arg == "--help") {
-            println!("Usage: parch-bootloader-recovery [OPTIONS]\n");
+            println!("Usage: parch-recovery [OPTIONS]\n");
             println!("Options:");
-            println!("      --dry-run  Preview repair commands without modifying disks or NVRAM");
+            println!("      --dry-run  Preview recovery commands without modifying disks or NVRAM");
             println!("  -h, --help     Print help");
             return gtk4::glib::ExitCode::SUCCESS;
         }
         gtk_args.push(arg);
     }
 
-    gio::resources_register_include!("parch_bootloader_recovery.gresource")
+    gio::resources_register_include!("parch_recovery.gresource")
         .expect("Failed to register compiled Blueprint resources");
 
     app::build(dry_run).run_with_args(&gtk_args)

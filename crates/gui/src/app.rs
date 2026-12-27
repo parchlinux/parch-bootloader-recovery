@@ -1,6 +1,6 @@
 use gtk4::prelude::*;
 use libadwaita as adw;
-use parch_bootloader_core::config::APP_ID;
+use parch_recovery_core::config::APP_ID;
 
 use crate::window;
 

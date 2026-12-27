@@ -2,15 +2,15 @@ using Gtk 4.0;
 using Adw 1;
 
 Adw.NavigationPage repair_page {
-  title: "Configure Repair";
+  title: "Configure Recovery";
   tag: "repair";
 
   child: Adw.ToolbarView {
     [top]
     Adw.HeaderBar {
       title-widget: Adw.WindowTitle {
-        title: "Configure Repair";
-        subtitle: "Choose a bootloader to reinstall";
+        title: "Configure Recovery";
+        subtitle: "Check boot health or reinstall a bootloader";
       };
     }
 
@@ -86,6 +86,30 @@ Adw.NavigationPage repair_page {
               ]
             };
           }
+        }
+
+        Adw.PreferencesGroup health_group {
+          title: "Boot Health & Kernel Panic Checks";
+          description: "Inspect init, kernel/modules, initramfs, hooks, fstab, and pacman lock.";
+
+          header-suffix: Gtk.Box {
+            spacing: 8;
+
+            Gtk.Button check_health_button {
+              label: "Check Health";
+              valign: center;
+            }
+
+            Gtk.Button fix_issues_button {
+              label: "Fix Issues";
+              valign: center;
+              visible: false;
+
+              styles [
+                "suggested-action",
+              ]
+            }
+          };
         }
       }
     };

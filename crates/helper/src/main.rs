@@ -2,24 +2,23 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use parch_bootloader_core::bootloader::{
-    Bootloader, ensure_bootloader_usable, reinstall_bootloader,
-};
-use parch_bootloader_core::chroot::{ChrootSession, normalize_esp_mountpoint};
-use parch_bootloader_core::disk::{
+use parch_recovery_core::bootloader::{Bootloader, ensure_bootloader_usable, reinstall_bootloader};
+use parch_recovery_core::chroot::{ChrootSession, normalize_esp_mountpoint};
+use parch_recovery_core::diagnostics::{rebuild_initramfs, remove_pacman_lock, run_checks};
+use parch_recovery_core::disk::{
     find_esp_partitions, get_mountpoint, get_parent_disk, list_partitions, scan_system,
 };
-use parch_bootloader_core::error::{RecoveryError, Result};
-use parch_bootloader_core::exec::CommandRunner;
-use parch_bootloader_core::firmware::{FirmwareMode, detect_firmware};
-use parch_bootloader_core::is_root;
-use parch_bootloader_core::protocol::{HelperEvent, LogLevel, ScanReport};
+use parch_recovery_core::error::{RecoveryError, Result};
+use parch_recovery_core::exec::CommandRunner;
+use parch_recovery_core::firmware::{FirmwareMode, detect_firmware};
+use parch_recovery_core::is_root;
+use parch_recovery_core::protocol::{HelperEvent, LogLevel, ScanReport};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "parch-bootloader-helper",
+    name = "parch-recovery-helper",
     version,
-    about = "Privileged helper for Parch Bootloader Recovery"
+    about = "Privileged helper for Parch Recovery"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -28,36 +27,77 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Detect firmware mode, Parch Linux installations, installed bootloaders, and ESPs.
+    /// Detect firmware mode, Arch-based GNU/Linux installations, installed bootloaders, and ESPs.
     Scan,
 
-    /// Reinstall the selected bootloader on a Parch Linux installation.
-    Repair {
-        /// Root partition device path (e.g. /dev/nvme0n1p2).
+    /// Check common software/boot causes of kernel panic on a selected installation.
+    Diagnose {
         #[arg(long)]
         device: String,
 
-        /// Optional btrfs subvolume (e.g. @).
+        #[arg(long)]
+        fstype: String,
+
         #[arg(long)]
         subvolume: Option<String>,
 
-        /// Bootloader to reinstall: grub or refind.
-        #[arg(long)]
-        bootloader: Bootloader,
-
-        /// Optional separate /boot partition device path.
         #[arg(long)]
         boot: Option<String>,
 
-        /// EFI System Partition device path (required on UEFI if not already mounted).
         #[arg(long)]
         esp: Option<String>,
 
-        /// ESP mountpoint inside the target root (/boot, /efi, or /boot/efi).
+        #[arg(long)]
+        esp_mountpoint: Option<String>,
+    },
+
+    /// Apply safe recovery fixes (remove stale pacman lock, rebuild initramfs).
+    Fix {
+        #[arg(long)]
+        device: String,
+
+        #[arg(long)]
+        subvolume: Option<String>,
+
+        #[arg(long)]
+        boot: Option<String>,
+
+        #[arg(long)]
+        esp: Option<String>,
+
         #[arg(long)]
         esp_mountpoint: Option<String>,
 
-        /// Log commands without modifying disks or NVRAM.
+        #[arg(long)]
+        rebuild_initramfs: bool,
+
+        #[arg(long)]
+        remove_pacman_lock: bool,
+
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Reinstall the selected bootloader on an Arch-based GNU/Linux installation.
+    Repair {
+        #[arg(long)]
+        device: String,
+
+        #[arg(long)]
+        subvolume: Option<String>,
+
+        #[arg(long)]
+        bootloader: Bootloader,
+
+        #[arg(long)]
+        boot: Option<String>,
+
+        #[arg(long)]
+        esp: Option<String>,
+
+        #[arg(long)]
+        esp_mountpoint: Option<String>,
+
         #[arg(long)]
         dry_run: bool,
     },
@@ -102,9 +142,10 @@ fn run_scan() -> Result<()> {
 
     emit_progress("Scanning disk partitions...", Some(0.35));
     let runner = CommandRunner::new(false);
-    let (installations, esp_partitions, boot_partitions) = scan_system(&runner, firmware.mode, |msg| {
-        emit_log(LogLevel::Info, msg.to_string());
-    })?;
+    let (installations, esp_partitions, boot_partitions) =
+        scan_system(&runner, firmware.mode, |msg| {
+            emit_log(LogLevel::Info, msg.to_string());
+        })?;
 
     emit_progress("Scan complete", Some(1.0));
     emit(&HelperEvent::ScanComplete {
@@ -132,7 +173,6 @@ fn resolve_esp_for_uefi(
     let partitions = list_partitions(runner).ok()?;
     let esps = find_esp_partitions(&partitions);
 
-    // Prefer a true GPT ESP on the same parent disk.
     if let Some(found) = esps
         .iter()
         .find(|e| e.is_gpt_esp && e.parent_disk.as_deref() == Some(parent_disk))
@@ -140,13 +180,201 @@ fn resolve_esp_for_uefi(
         return Some(found.device.clone());
     }
 
-    // Fallback to any single true GPT ESP on the system.
     let gpt_esps: Vec<_> = esps.iter().filter(|e| e.is_gpt_esp).collect();
     if gpt_esps.len() == 1 {
         return Some(gpt_esps[0].device.clone());
     }
 
     None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mount_boot_and_esp(
+    session: &mut ChrootSession,
+    runner: &CommandRunner,
+    parent_disk: &str,
+    firmware_mode: FirmwareMode,
+    boot_device: Option<&str>,
+    esp_device: Option<&str>,
+    esp_mountpoint: Option<&str>,
+    require_esp: bool,
+) -> Result<Option<String>> {
+    if let Some(boot_dev) = boot_device
+        && !boot_dev.trim().is_empty()
+    {
+        emit_progress("Mounting separate /boot partition...", Some(0.35));
+        session.mount_boot(boot_dev.trim(), |msg| emit_log(LogLevel::Info, msg))?;
+    }
+
+    if firmware_mode != FirmwareMode::Uefi {
+        return Ok(None);
+    }
+
+    emit_progress("Checking EFI System Partition...", Some(0.5));
+    let requested_mp = match esp_mountpoint {
+        Some(mp) => Some(normalize_esp_mountpoint(mp)?),
+        None => None,
+    };
+
+    if let Some(existing) = session.existing_esp_mountpoint()
+        && requested_mp.is_none_or(|mp| mp == existing)
+        && boot_device.is_none_or(|_| existing != "/boot")
+    {
+        emit_log(
+            LogLevel::Info,
+            format!("Using already-mounted ESP at {existing}"),
+        );
+        return Ok(Some(existing));
+    }
+
+    let Some(esp_dev) = resolve_esp_for_uefi(runner, parent_disk, esp_device) else {
+        if require_esp {
+            return Err(RecoveryError::EspNotFound);
+        }
+        return Ok(None);
+    };
+
+    let target_mp = match requested_mp {
+        Some(mp) => mp,
+        None if boot_device.is_some() => "/boot/efi",
+        None => "/boot",
+    };
+
+    if boot_device.is_some() && target_mp == "/boot" {
+        return Err(RecoveryError::InvalidEspMountpoint(
+            "/boot (conflicts with separate /boot partition — choose /boot/efi or /efi)"
+                .to_string(),
+        ));
+    }
+
+    let mounted = session.mount_esp(&esp_dev, target_mp, |msg| emit_log(LogLevel::Info, msg))?;
+    Ok(Some(mounted))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_diagnose(
+    device: &str,
+    fstype: &str,
+    subvolume: Option<&str>,
+    boot_device: Option<&str>,
+    esp_device: Option<&str>,
+    esp_mountpoint: Option<&str>,
+) -> Result<()> {
+    if !is_root() {
+        return Err(RecoveryError::NotRoot);
+    }
+
+    let runner = CommandRunner::new(false);
+    let firmware = detect_firmware();
+    let parent_disk = get_parent_disk(&runner, device)?;
+    let existing_mp = get_mountpoint(&runner, device);
+
+    let mut session = ChrootSession::open(
+        device,
+        subvolume,
+        existing_mp.as_deref(),
+        runner.clone(),
+        |msg| emit_log(LogLevel::Info, msg),
+    )?;
+
+    let _ = mount_boot_and_esp(
+        &mut session,
+        &runner,
+        &parent_disk,
+        firmware.mode,
+        boot_device,
+        esp_device,
+        esp_mountpoint,
+        false,
+    )?;
+
+    emit_progress("Running boot health checks...", Some(0.8));
+    let checks = run_checks(session.root(), fstype, subvolume);
+    session.cleanup();
+
+    emit_progress("Checks complete", Some(1.0));
+    emit(&HelperEvent::DiagnosticsComplete { checks });
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_fix(
+    device: &str,
+    subvolume: Option<&str>,
+    boot_device: Option<&str>,
+    esp_device: Option<&str>,
+    esp_mountpoint: Option<&str>,
+    do_rebuild_initramfs: bool,
+    do_remove_pacman_lock: bool,
+    dry_run: bool,
+) -> Result<()> {
+    if !dry_run && !is_root() {
+        return Err(RecoveryError::NotRoot);
+    }
+
+    let runner = CommandRunner::new(dry_run);
+    let firmware = detect_firmware();
+    let parent_disk = get_parent_disk(&runner, device)?;
+    let existing_mp = if dry_run {
+        None
+    } else {
+        get_mountpoint(&runner, device)
+    };
+
+    let mut session = ChrootSession::open(
+        device,
+        subvolume,
+        existing_mp.as_deref(),
+        runner.clone(),
+        |msg| emit_log(LogLevel::Info, msg),
+    )?;
+
+    let _ = mount_boot_and_esp(
+        &mut session,
+        &runner,
+        &parent_disk,
+        firmware.mode,
+        boot_device,
+        esp_device,
+        esp_mountpoint,
+        false,
+    )?;
+
+    emit_progress("Preparing chroot bind mounts...", Some(0.55));
+    session.prepare_binds(firmware.mode, |msg| emit_log(LogLevel::Info, msg))?;
+
+    let mut actions_done = Vec::new();
+
+    if do_remove_pacman_lock {
+        emit_progress("Removing stale pacman lock...", Some(0.65));
+        remove_pacman_lock(session.root(), dry_run, |is_err, line| {
+            emit_log(if is_err { LogLevel::Stderr } else { LogLevel::Stdout }, line);
+        })?;
+        actions_done.push("removed stale pacman lock");
+    }
+
+    if do_rebuild_initramfs {
+        emit_progress("Rebuilding initramfs (mkinitcpio -P)...", Some(0.8));
+        rebuild_initramfs(&session, |is_err, line| {
+            emit_log(if is_err { LogLevel::Stderr } else { LogLevel::Stdout }, line);
+        })?;
+        actions_done.push("rebuilt initramfs");
+    }
+
+    emit_progress("Cleaning up mounts...", Some(0.95));
+    session.cleanup();
+
+    let message = if actions_done.is_empty() {
+        "No fixes were selected.".to_string()
+    } else {
+        format!("Recovery complete: {}.", actions_done.join(", "))
+    };
+    emit_progress("Done", Some(1.0));
+    emit(&HelperEvent::FixComplete {
+        device: device.to_string(),
+        message,
+    });
+    Ok(())
 }
 
 fn run_repair(
@@ -198,55 +426,18 @@ fn run_repair(
         |msg| emit_log(LogLevel::Info, msg),
     )?;
 
-    // Strictly ensure bootloader is installed on the target system before mounting/installing.
     ensure_bootloader_usable(session.root(), device, bootloader, firmware.mode, dry_run)?;
 
-    // Mount order: root -> optional separate /boot -> ESP (UEFI) -> chroot bind-mounts.
-    if let Some(boot_dev) = boot_device
-        && !boot_dev.trim().is_empty()
-    {
-        emit_progress("Mounting separate /boot partition...", Some(0.35));
-        session.mount_boot(boot_dev.trim(), |msg| emit_log(LogLevel::Info, msg))?;
-    }
-
-    let mounted_esp = if firmware.mode == FirmwareMode::Uefi {
-        emit_progress("Checking EFI System Partition...", Some(0.5));
-        let requested_mp = match esp_mountpoint {
-            Some(mp) => Some(normalize_esp_mountpoint(mp)?),
-            None => None,
-        };
-
-        if let Some(existing) = session.existing_esp_mountpoint()
-            && requested_mp.is_none_or(|mp| mp == existing)
-            && boot_device.is_none_or(|_| existing != "/boot")
-        {
-            emit_log(
-                LogLevel::Info,
-                format!("Using already-mounted ESP at {existing}"),
-            );
-            Some(existing)
-        } else {
-            let esp_dev = resolve_esp_for_uefi(&runner, &parent_disk, esp_device)
-                .ok_or(RecoveryError::EspNotFound)?;
-            let target_mp = match requested_mp {
-                Some(mp) => mp,
-                None if boot_device.is_some() => "/boot/efi",
-                None => "/boot",
-            };
-            if boot_device.is_some() && target_mp == "/boot" {
-                return Err(RecoveryError::InvalidEspMountpoint(
-                    "/boot (conflicts with separate /boot partition — choose /boot/efi or /efi)"
-                        .to_string(),
-                ));
-            }
-            let mounted = session.mount_esp(&esp_dev, target_mp, |msg| {
-                emit_log(LogLevel::Info, msg)
-            })?;
-            Some(mounted)
-        }
-    } else {
-        None
-    };
+    let mounted_esp = mount_boot_and_esp(
+        &mut session,
+        &runner,
+        &parent_disk,
+        firmware.mode,
+        boot_device,
+        esp_device,
+        esp_mountpoint,
+        true,
+    )?;
 
     emit_progress("Preparing chroot bind mounts...", Some(0.65));
     session.prepare_binds(firmware.mode, |msg| emit_log(LogLevel::Info, msg))?;
@@ -290,6 +481,40 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Commands::Scan => run_scan(),
+        Commands::Diagnose {
+            device,
+            fstype,
+            subvolume,
+            boot,
+            esp,
+            esp_mountpoint,
+        } => run_diagnose(
+            &device,
+            &fstype,
+            subvolume.as_deref(),
+            boot.as_deref(),
+            esp.as_deref(),
+            esp_mountpoint.as_deref(),
+        ),
+        Commands::Fix {
+            device,
+            subvolume,
+            boot,
+            esp,
+            esp_mountpoint,
+            rebuild_initramfs,
+            remove_pacman_lock,
+            dry_run,
+        } => run_fix(
+            &device,
+            subvolume.as_deref(),
+            boot.as_deref(),
+            esp.as_deref(),
+            esp_mountpoint.as_deref(),
+            rebuild_initramfs,
+            remove_pacman_lock,
+            dry_run,
+        ),
         Commands::Repair {
             device,
             subvolume,

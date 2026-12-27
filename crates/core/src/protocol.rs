@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bootloader::Bootloader;
+use crate::diagnostics::DiagnosticCheck;
 use crate::disk::{ParchInstallation, PartitionInfo};
 use crate::firmware::FirmwareInfo;
 
@@ -22,7 +23,7 @@ pub struct ScanReport {
     pub boot_partitions: Vec<PartitionInfo>,
 }
 
-/// JSON-line events emitted by `parch-bootloader-helper` and consumed by the GUI.
+/// JSON-line events emitted by `parch-recovery-helper` and consumed by the GUI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum HelperEvent {
@@ -37,8 +38,15 @@ pub enum HelperEvent {
     ScanComplete {
         report: ScanReport,
     },
+    DiagnosticsComplete {
+        checks: Vec<DiagnosticCheck>,
+    },
     RepairComplete {
         bootloader: Bootloader,
+        device: String,
+        message: String,
+    },
+    FixComplete {
         device: String,
         message: String,
     },

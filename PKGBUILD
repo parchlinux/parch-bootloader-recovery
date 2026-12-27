@@ -1,10 +1,10 @@
 # Maintainer: Parch Linux Team
-pkgname=parch-bootloader-recovery
+pkgname=parch-recovery
 pkgver=0.1.0
-pkgrel=6
-pkgdesc="Detect Arch-based GNU/Linux installations and reinstall GRUB or rEFInd"
+pkgrel=1
+pkgdesc="Detect Arch-based GNU/Linux installations, diagnose kernel-panic boot issues, and reinstall GRUB or rEFInd"
 arch=('x86_64' 'aarch64')
-url="https://github.com/ParchLinux/parch-grub-fixer"
+url="https://github.com/ParchLinux/parch-bootloader-recovery"
 license=('GPL-3.0-or-later')
 depends=(
   'gtk4'
@@ -24,7 +24,10 @@ optdepends=(
   'grub: Reinstall GRUB bootloader (UEFI and Legacy BIOS)'
   'refind: Reinstall rEFInd UEFI boot manager'
   'efibootmgr: Manage UEFI NVRAM boot entries'
+  'mkinitcpio: Rebuild initramfs images during recovery'
 )
+conflicts=('parch-bootloader-recovery')
+replaces=('parch-bootloader-recovery')
 options=('!lto')
 
 prepare() {
@@ -44,15 +47,15 @@ check() {
 
 package() {
   cd "$startdir"
-  install -Dm755 target/release/parch-bootloader-gui "$pkgdir/usr/bin/parch-bootloader-gui"
-  install -Dm755 target/release/parch-bootloader-helper "$pkgdir/usr/bin/parch-bootloader-helper"
-  ln -s parch-bootloader-gui "$pkgdir/usr/bin/parch-bootloader-recovery"
+  install -Dm755 target/release/parch-recovery-gui "$pkgdir/usr/bin/parch-recovery-gui"
+  install -Dm755 target/release/parch-recovery-helper "$pkgdir/usr/bin/parch-recovery-helper"
+  ln -s parch-recovery-gui "$pkgdir/usr/bin/parch-recovery"
 
-  install -Dm644 data/org.parchlinux.BootloaderRecovery.svg \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.parchlinux.BootloaderRecovery.svg"
-  install -Dm644 data/org.parchlinux.BootloaderRecovery.desktop \
-    "$pkgdir/usr/share/applications/org.parchlinux.BootloaderRecovery.desktop"
-  install -Dm644 data/org.parchlinux.BootloaderRecovery.policy \
-    "$pkgdir/usr/share/polkit-1/actions/org.parchlinux.BootloaderRecovery.policy"
+  install -Dm644 data/org.parchlinux.Recovery.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.parchlinux.Recovery.svg"
+  install -Dm644 data/org.parchlinux.Recovery.desktop \
+    "$pkgdir/usr/share/applications/org.parchlinux.Recovery.desktop"
+  install -Dm644 data/org.parchlinux.Recovery.policy \
+    "$pkgdir/usr/share/polkit-1/actions/org.parchlinux.Recovery.policy"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

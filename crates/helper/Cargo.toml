@@ -1,17 +1,17 @@
 [package]
-name = "parch-bootloader-helper"
+name = "parch-recovery-helper"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Privileged helper binary for scanning disks and repairing Parch Linux bootloaders"
+description = "Privileged helper binary for Parch Recovery"
 
 [[bin]]
-name = "parch-bootloader-helper"
+name = "parch-recovery-helper"
 path = "src/main.rs"
 
 [dependencies]
-parch-bootloader-core.workspace = true
+parch-recovery-core.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 nix.workspace = true

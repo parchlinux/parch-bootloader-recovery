@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Parch Recovery
+Comment=Detect Arch-based GNU/Linux installations, check boot health, and reinstall GRUB or rEFInd
+Exec=parch-recovery
+Icon=org.parchlinux.Recovery
+Terminal=false
+Type=Application
+Categories=System;
+Keywords=recovery;bootloader;grub;refind;uefi;bios;kernel;panic;arch;parch;
+StartupNotify=true
+StartupWMClass=org.parchlinux.Recovery
